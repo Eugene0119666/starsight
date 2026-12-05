@@ -158,7 +158,7 @@ export function ItemsStep({
             {view === "top"
               ? "Top view, to scale. Drag an item to move it. Each badge checks one unit of the item."
               : kit
-                ? "3D, to scale. The hall is put together from separate Hi3D pieces around the measured floor; the court lines are drawn at their real size (13.4 × 6.1 m). Drag an item to move it, drag elsewhere to look around. Each placement shows one unit."
+                ? `3D, to scale. ${kit.type === "garden" ? "The dashed line on the grass is the measured area." : "The court lines are drawn at their real size (13.4 × 6.1 m)."} Drag an item to move it, drag elsewhere to look around. Each placement shows one unit.`
                 : "3D, to scale, 1 m grid. Drag an item to move it, drag elsewhere to look around. Items with a Hi3D model show the real shape; the rest are stand-ins at their size. Each placement shows one unit."}
           </p>
 

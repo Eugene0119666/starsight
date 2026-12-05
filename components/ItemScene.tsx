@@ -17,7 +17,7 @@ import { kitOf } from "@/lib/venue-kit";
  * show a simple stand-in shape at their typed size. Drag an item to move it (snaps to 5 cm and stays
  * inside the space), drag elsewhere to look around. Tint recolours the model without regenerating it.
  * Fit is still decided by checkFit on the typed sizes; a red outline marks an item that does not fit.
- * A room with a venue kit (lib/venue-kit) is drawn as that hall: its floor, walls and Hi3D elements.
+ * A room with a venue kit (lib/venue-kit) is drawn as that venue (a hall or a garden), built in code at the measured size.
  *
  * Coordinates: placement xCm → x, zCm (towards the back) → −z. The back wall is at −z, guests stand at +z.
  */
@@ -433,10 +433,13 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
         skirt.position.y = -0.4;
         own(ring(W / 2, H, "#948e82"));
       } else if (kit) {
-        // a hall built from its elements; the dashed line still marks the clear height the items are checked against
+        // the venue built at the measured size. Indoors the dashed line marks the clear height the items are checked
+        // against; outdoors it marks the measured area on the grass, where it can be seen from every side.
         c.kit = buildKit(kit, space, c.invalidate);
         c.scene.add(c.kit.group);
-        own(rect(W - 0.02, D - 0.02, H, "#948e82"));
+        if (kit.type === "garden") {
+          own(rect(W, D, 0.015, "#f4f1e6"));
+        } else own(rect(W - 0.02, D - 0.02, H, "#948e82"));
       } else {
         const fl = own(new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ color: FLOOR, roughness: 0.95 })));
         fl.rotation.x = -Math.PI / 2;

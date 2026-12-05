@@ -1,14 +1,14 @@
 import { defaultLines } from "./budget";
 import { makeConcept, styleOf } from "./styles";
 import type { Item, Placement, Space, SpaceKind, Step, StyleId, Theme, VenueType, WeddingEvent } from "./types";
-import { VILLAGE_HALL, kitSpace } from "./venue-kit";
+import { FLOWER_GARDEN, VILLAGE_HALL, kitSpace } from "./venue-kit";
 
 /**
  * Demo data and the shape upgrade for data already saved in a browser.
  * Pure functions (no window), so they can be tested.
  */
 
-export const DB_VERSION = 4;
+export const DB_VERSION = 5;
 
 export interface DB {
   version: number;
@@ -128,13 +128,37 @@ export function hallEvent(): WeddingEvent {
     venueName: "Community hall (built from one photo)",
     guests: 120,
     budget: 18000,
-    notes: "Small majlis in a community hall. The hall in 3D is put together from separate pieces around the measured floor.",
+    notes: "Small majlis in a community hall. The hall in 3D is drawn in code around the measured floor, with crops of the photo on the stage end and windows.",
     step: 3,
     space: kitSpace(VILLAGE_HALL),
     placements: [place("it-pelamin", 0, 680), place("it-stand", -260, 640), place("it-stand", 260, 640), place("it-lantern", 0, 200, 12)],
     deliverySen: 12000,
     createdAt: T0 - 30 * MIN,
     updatedAt: T0 - 20 * MIN,
+  });
+  e.concept = makeConcept(e);
+  return e;
+}
+
+export const GARDEN_EVENT_ID = "hana-irfan";
+
+export function gardenEvent(): WeddingEvent {
+  const e = baseEvent({
+    id: GARDEN_EVENT_ID,
+    style: "garden",
+    couple: "Hana & Irfan",
+    date: "2027-04-10",
+    venueType: "Garden",
+    venueName: "Flower garden lawn (built from one photo)",
+    guests: 150,
+    budget: 30000,
+    notes: "Afternoon ceremony on the lawn. The garden in 3D is drawn in code around the measured area; the dashed line on the grass is that area.",
+    step: 3,
+    space: kitSpace(FLOWER_GARDEN),
+    placements: [place("it-arch", 0, 250), place("it-stand", -200, 250), place("it-stand", 200, 250), place("it-lantern", 0, -100, 10)],
+    deliverySen: 8000,
+    createdAt: T0 - 25 * MIN,
+    updatedAt: T0 - 15 * MIN,
   });
   e.concept = makeConcept(e);
   return e;
@@ -203,7 +227,7 @@ export function seedDB(): DB {
     updatedAt: T0 - 9000e3,
   });
 
-  return { version: DB_VERSION, events: [aisyah, priya, mei, hallEvent()], items: seedItems() };
+  return { version: DB_VERSION, events: [aisyah, priya, mei, hallEvent(), gardenEvent()], items: seedItems() };
 }
 
 const STEP_FROM_V1: Record<number, Step> = { 1: 1, 2: 2, 3: 4, 4: 5 };
@@ -240,15 +264,21 @@ export function normalizeDB(raw: unknown): DB {
   let db: DB = { version: DB_VERSION, events, items: saved };
   if (from < 3) db = upgradeToV3(db);
   if (from < 4) db = upgradeToV4(db);
+  if (from < 5) db = upgradeToV5(db);
   return db;
 }
 
 /** v4 adds the event set in the photo-built hall, once. A planner who deletes it later does not get it back. */
-export function upgradeToV4(db: DB): DB {
-  if (db.events.some((e) => e.id === HALL_EVENT_ID)) return db;
+export const upgradeToV4 = (db: DB): DB => addDemoEvent(db, hallEvent());
+
+/** v5 adds the event set in the photo-built flower garden, once, in the same way. */
+export const upgradeToV5 = (db: DB): DB => addDemoEvent(db, gardenEvent());
+
+/** Add a demo event unless it is there already, placing only the items the vendors still have approved. */
+function addDemoEvent(db: DB, demo: WeddingEvent): DB {
+  if (db.events.some((e) => e.id === demo.id)) return db;
   const placeable = new Set(db.items.filter((i) => i.status === "approved").map((i) => i.id));
-  const hall = hallEvent();
-  return { ...db, events: [...db.events, { ...hall, placements: hall.placements.filter((p) => placeable.has(p.itemId)) }] };
+  return { ...db, events: [...db.events, { ...demo, placements: demo.placements.filter((p) => placeable.has(p.itemId)) }] };
 }
 
 const sameColours = (a: string[], b: string[]) => a.length === b.length && a.every((c, i) => c.toLowerCase() === b[i].toLowerCase());

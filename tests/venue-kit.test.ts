@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { COURT, VILLAGE_HALL, bayCount, courtLines, kitOf, kitParts, kitSpace, roofRiseCm } from "@/lib/venue-kit";
+import { COURT, FLOWER_GARDEN, VILLAGE_HALL, bayCount, courtLines, gardenLayout, kitOf, kitParts, kitSpace, lawnOval, outsideLawn, roofRiseCm } from "@/lib/venue-kit";
 
 const hall = kitSpace(VILLAGE_HALL);
 
 describe("kitOf", () => {
   it("gives a room its kit and nothing to other spaces", () => {
     expect(kitOf(hall)?.id).toBe("village-hall");
+    expect(kitOf(kitSpace(FLOWER_GARDEN))?.type).toBe("garden");
     expect(kitOf({ kind: "room" })).toBeNull();
     expect(kitOf({ kind: "room", kit: null })).toBeNull();
     expect(kitOf({ kind: "stage", kit: "village-hall" })).toBeNull();
@@ -84,5 +85,48 @@ describe("courtLines", () => {
   it("draws no court in a room too small for one", () => {
     expect(courtLines({ widthCm: 600, depthCm: 1650 })).toEqual([]);
     expect(courtLines({ widthCm: 850, depthCm: 1200 })).toEqual([]);
+  });
+});
+
+describe("gardenLayout", () => {
+  const garden = kitSpace(FLOWER_GARDEN);
+  const layout = gardenLayout(FLOWER_GARDEN, garden);
+  const { oval } = layout;
+
+  it("makes a lawn that holds the whole measured area", () => {
+    for (const [x, z] of [
+      [garden.widthCm / 2, garden.depthCm / 2],
+      [-garden.widthCm / 2, -garden.depthCm / 2],
+      [garden.widthCm / 2, -garden.depthCm / 2],
+    ])
+      expect(outsideLawn(oval, x, z)).toBeLessThan(0);
+    expect(lawnOval({ widthCm: 1000, depthCm: 600 }).rxCm).toBeGreaterThan(lawnOval({ widthCm: 1000, depthCm: 600 }).rzCm);
+  });
+
+  it("keeps every plant and stone off the lawn, so items on the measured area never stand in a flower bed", () => {
+    expect(layout.plants.length).toBeGreaterThan(100);
+    for (const p of layout.plants) expect(outsideLawn(oval, p.xCm, p.zCm)).toBeGreaterThan(0);
+    expect(layout.stones.length).toBeGreaterThan(3);
+    for (const s of layout.stones) expect(outsideLawn(oval, s.xCm, s.zCm)).toBeGreaterThan(0);
+  });
+
+  it("leaves the front open: only low flowers between the guests and the lawn", () => {
+    const front = layout.plants.filter((p) => p.zCm < 0 && Math.abs(p.xCm) < oval.rxCm * 0.6);
+    expect(front.length).toBeGreaterThan(0);
+    for (const p of front) expect(p.hCm).toBeLessThan(100);
+  });
+
+  it("puts trees and shrubs behind and beside the lawn, and clears the path", () => {
+    const tall = layout.plants.filter((p) => p.kind !== "flower");
+    expect(tall.some((p) => p.kind === "tree")).toBe(true);
+    expect(tall.some((p) => p.kind === "shrub")).toBe(true);
+    for (const p of layout.plants) for (const s of layout.stones) expect(Math.hypot(p.xCm - s.xCm, p.zCm - s.zCm)).toBeGreaterThan(40);
+  });
+
+  it("gives the same garden for the same space, and more flowers round a bigger lawn", () => {
+    expect(gardenLayout(FLOWER_GARDEN, garden)).toEqual(layout);
+    const big = gardenLayout(FLOWER_GARDEN, { widthCm: 2000, depthCm: 1400 });
+    const count = (l: typeof layout) => l.plants.filter((p) => p.kind === "flower").length;
+    expect(count(big)).toBeGreaterThan(count(layout));
   });
 });

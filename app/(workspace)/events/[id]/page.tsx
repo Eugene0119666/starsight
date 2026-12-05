@@ -44,7 +44,7 @@ import { fmtSen, itemQuote, toSen } from "@/lib/quote";
 import { LANGS, clientMessage, whatsappLink, type Lang } from "@/lib/messages";
 import { defaultSpace } from "@/lib/seed";
 import { useSyncState, type SyncState } from "@/lib/share-client";
-import { VILLAGE_HALL, kitOf, kitSpace } from "@/lib/venue-kit";
+import { KITS, kitOf, kitSpace, type KitId } from "@/lib/venue-kit";
 import {
   SPACE_KINDS,
   VENUES,
@@ -383,13 +383,10 @@ function SpaceFields({ ev, update }: Omit<StepProps, "next">) {
   );
 }
 
-type Look = "plain" | "village-hall";
-const LOOKS: { v: Look; label: string }[] = [
-  { v: "plain", label: "Plain room" },
-  { v: "village-hall", label: VILLAGE_HALL.name },
-];
+type Look = "plain" | KitId;
+const LOOKS: { v: Look; label: string }[] = [{ v: "plain", label: "Plain room" }, ...Object.values(KITS).map((k) => ({ v: k.id, label: k.name }))];
 
-/** How the room is drawn in 3D: a plain room, or a hall built from separate Hi3D pieces around the measured floor. */
+/** How the space is drawn in 3D: a plain room, or a venue built in code from one photo around the measured floor. */
 function VenueLook({ sp, update }: { sp: Space; update: StepProps["update"] }) {
   const kit = kitOf(sp);
   return (
@@ -397,14 +394,13 @@ function VenueLook({ sp, update }: { sp: Space; update: StepProps["update"] }) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="text-sm font-semibold">Venue look in 3D</div>
-          <p className="text-xs text-muted">A hall fills in its own sizes, which you can change. Items are always checked against the sizes above.</p>
+          <p className="text-xs text-muted">Each look fills in its own sizes, which you can change. Items are always checked against the sizes above.</p>
         </div>
-        <Segmented<Look> value={kit ? "village-hall" : "plain"} options={LOOKS} onChange={(v) => update({ space: v === "plain" ? { ...sp, kit: null } : kitSpace(VILLAGE_HALL) })} />
+        <Segmented<Look> value={kit?.id ?? "plain"} options={LOOKS} onChange={(v) => update({ space: v === "plain" ? { ...sp, kit: null } : kitSpace(KITS[v]) })} />
       </div>
       {kit && (
         <p className="mt-2 text-xs text-muted">
-          Built from one photo, piece by piece: Hi3D models the stage end, a window and a roof truss, and the floor and walls are drawn at the sizes above. Height is the clear height under the roof
-          beams. {kit.sizeNote}
+          {kit.about} {kit.sizeNote}
         </p>
       )}
     </div>
