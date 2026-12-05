@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { ShieldCheck, Sparkles, TriangleAlert } from "lucide-react";
 import { isGoogleOAuthConfigured } from "@/lib/auth/google";
@@ -93,6 +94,10 @@ export default async function LoginPage({
             <p>Client proposal links under <code className="font-mono">/e/[slug]</code> remain open for guests without signing in.</p>
           </div>
         </section>
+        <p className="mt-4 flex justify-center gap-4 text-xs text-muted">
+          <Link href="/privacy" className="hover:underline">Privacy policy</Link>
+          <Link href="/terms" className="hover:underline">Terms of service</Link>
+        </p>
       </div>
     </main>
   );

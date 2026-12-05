@@ -10,7 +10,7 @@ import { SESSION_COOKIE_NAME, verifySessionCookieOptimistic } from "@/lib/auth/c
  */
 
 const PUBLIC_PREFIXES = ["/login", "/e/", "/api/", "/_next/", "/models/", "/venues/"];
-const PUBLIC_EXACT = new Set(["/login", "/favicon.ico", "/robots.txt"]);
+const PUBLIC_EXACT = new Set(["/login", "/privacy", "/terms", "/favicon.ico", "/robots.txt"]);
 
 export async function proxy(req: NextRequest) {
   const { pathname, search } = req.nextUrl;

@@ -352,6 +352,11 @@ describe("auth, bootstrap admin, roles, suspension, and admin-only Hi3D OAuth", 
     const loginPage = await proxy(new NextRequest("http://localhost/login"));
     expect(loginPage.status).toBe(200);
 
+    for (const path of ["/privacy", "/terms"]) {
+      const legal = await proxy(new NextRequest(`http://localhost${path}`));
+      expect(legal.status).toBe(200);
+    }
+
     const { user } = await upsertGoogleUser({ sub: "g-proxy", email: "proxy@example.com", emailVerified: true, name: "Proxy" });
     const sess = await createSession(user.id);
     const authedEvents = await proxy(reqWithSession("http://localhost/events", sess.cookieValue));
