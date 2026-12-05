@@ -9,7 +9,7 @@ import { rm, totals } from "@/lib/budget";
 
 export default function BudgetsPage() {
   const db = useDB();
-  const rows = db.events.map((e) => ({ e, t: totals(e) }));
+  const rows = db.events.map((e) => ({ e, t: totals(e, db.items) }));
   const all = rows.reduce(
     (s, { e, t }) => ({ budget: s.budget + (e.budget ?? 0), total: s.total + t.total, confirmed: s.confirmed + t.confirmed }),
     { budget: 0, total: 0, confirmed: 0 },

@@ -27,6 +27,9 @@ export interface Concept {
   elements: ConceptElement[];
 }
 
+/** Workspace steps: 1 Brief & space, 2 Concept, 3 Items, 4 Layout, 5 Quote & share. */
+export type Step = 1 | 2 | 3 | 4 | 5;
+
 export type LineStatus = "Estimate" | "Quoted" | "Confirmed";
 
 export interface BudgetLine {
@@ -46,6 +49,67 @@ export interface Feedback {
   note: string;
 }
 
+/** Physical space the items must fit in. Sizes in cm. For a round table, width is the diameter and height is the allowed height above the table. */
+export type SpaceKind = "room" | "stage" | "table";
+export const SPACE_KINDS: { v: SpaceKind; label: string }[] = [
+  { v: "room", label: "Room" },
+  { v: "stage", label: "Stage wall" },
+  { v: "table", label: "Round table" },
+];
+
+export interface Space {
+  kind: SpaceKind;
+  widthCm: number;
+  depthCm: number;
+  heightCm: number;
+}
+
+/** review = waiting for the vendor's check; needs-model = shape is wrong, regenerate with Hi3D and replace the GLB (part B). */
+export type ItemStatus = "review" | "approved" | "rejected" | "needs-model";
+export type PriceUnit = "rent" | "sale";
+
+/** A vendor's real item. Only approved items can be placed in an event. */
+export interface Item {
+  id: string;
+  name: string;
+  vendor: string;
+  category: string;
+  widthCm: number;
+  depthCm: number;
+  heightCm: number;
+  /** Price per unit in integer sen (RM 1 = 100 sen). */
+  priceSen: number;
+  priceUnit: PriceUnit;
+  colours: string[];
+  /** Vendor photo (data URL) or a path under /public. */
+  photo: string | null;
+  /** Hi3D model saved under public/models, e.g. "/models/arch.glb". Loaded by the 3D viewer (part B). */
+  modelUrl: string | null;
+  status: ItemStatus;
+  note: string;
+  createdAt: number;
+  reviewedAt: number | null;
+}
+
+export type Rotation = 0 | 90 | 180 | 270;
+
+/** One item placed in an event's space. Position is the item's centre, in cm from the centre of the space (x to the right, z towards the back). */
+export interface Placement {
+  id: string;
+  itemId: string;
+  qty: number;
+  xCm: number;
+  zCm: number;
+  rotationDeg: Rotation;
+  /** Optional colour tint for the 3D viewer (part B). null = original colours. */
+  tint: string | null;
+}
+
+export interface Theme {
+  name: string;
+  palette: [string, string, string, string];
+}
+
 export interface WeddingEvent {
   id: string;
   /** e.g. "Aisyah & Daniel" */
@@ -61,13 +125,19 @@ export interface WeddingEvent {
   palette: [string, string, string, string];
   notes: string;
   referenceImage: string | null;
-  step: 1 | 2 | 3 | 4;
+  step: Step;
   concept: Concept | null;
   layout: Layout;
   /** Views captured from the 3D layout (JPEG data URLs) */
   shots: string[];
   lines: BudgetLine[];
-  share: { slug: string; published: boolean; showBudget: boolean };
+  space: Space;
+  placements: Placement[];
+  /** Delivery and setup fee for the vendor items, integer sen. */
+  deliverySen: number;
+  /** Colour themes offered to the client. */
+  themes: Theme[];
+  share: { slug: string; published: boolean; showBudget: boolean; publishedAt: number | null };
   feedback: Feedback[];
   createdAt: number;
   updatedAt: number;

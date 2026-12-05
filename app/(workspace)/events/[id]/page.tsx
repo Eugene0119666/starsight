@@ -13,15 +13,19 @@ import {
   CheckCircle2,
   ClipboardList,
   Copy,
+  CopyPlus,
   ExternalLink,
   ImagePlus,
+  MessageCircle,
   MessageSquareWarning,
+  Package,
   Palette as PaletteIcon,
   Plus,
   RotateCcw,
   Send,
   Sparkles,
   Trash2,
+  TriangleAlert,
   Wallet,
   X,
 } from "lucide-react";
@@ -29,11 +33,29 @@ import { TopBar } from "@/components/TopBar";
 import { Stepper } from "@/components/Stepper";
 import { Swatches, fmtDate } from "@/components/EventCards";
 import { PaletteEditor } from "@/components/PaletteEditor";
+import { ItemsStep } from "@/components/ItemsStep";
+import { Segmented } from "@/components/Segmented";
 import type { VenueSceneHandle } from "@/components/VenueScene";
-import { deleteEvent, eventStatus, getEvent, saveEvent, slugify, slugTaken, useDB, useHydrated } from "@/lib/store";
-import { STYLES, makeConcept, styleOf } from "@/lib/styles";
+import { deleteEvent, duplicateEvent, eventStatus, getEvent, saveEvent, slugify, slugTaken, useDB, useHydrated } from "@/lib/store";
+import { STUDIO, STYLES, makeConcept, styleOf } from "@/lib/styles";
 import { defaultLines, newLine, rm, totals } from "@/lib/budget";
-import { VENUES, type BudgetLine, type Layout, type LineStatus, type WeddingEvent } from "@/lib/types";
+import { checkFit } from "@/lib/fit";
+import { fmtSen, itemQuote, toSen } from "@/lib/quote";
+import { LANGS, clientMessage, whatsappLink, type Lang } from "@/lib/messages";
+import { defaultSpace } from "@/lib/seed";
+import { useSyncState, type SyncState } from "@/lib/share-client";
+import {
+  SPACE_KINDS,
+  VENUES,
+  type BudgetLine,
+  type Item,
+  type Layout,
+  type LineStatus,
+  type Space,
+  type SpaceKind,
+  type Step,
+  type WeddingEvent,
+} from "@/lib/types";
 
 const VenueScene = dynamic(() => import("@/components/VenueScene"), {
   ssr: false,
@@ -41,21 +63,22 @@ const VenueScene = dynamic(() => import("@/components/VenueScene"), {
 });
 
 const STEPS = [
-  { title: "Brief", icon: ClipboardList },
+  { title: "Brief & space", icon: ClipboardList },
   { title: "Concept", icon: PaletteIcon },
+  { title: "Items", icon: Package },
   { title: "Layout", icon: Box },
-  { title: "Budget & share", icon: Wallet },
+  { title: "Quote & share", icon: Wallet },
 ];
-
-type Step = 1 | 2 | 3 | 4;
 
 export default function EventWorkspace() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const db = useDB();
   const hydrated = useHydrated();
   const ev = getEvent(db, id);
   const [step, setStep] = useState<Step>(1);
   const opened = useRef(false);
+  const sync = useSyncState(id);
 
   useEffect(() => {
     if (ev && hydrated && !opened.current) {
@@ -95,7 +118,19 @@ export default function EventWorkspace() {
               {fmtDate(ev.date)} · {ev.venueName || ev.venueType} · {ev.guests} guests
             </p>
           </div>
-          <span className="pill">{eventStatus(ev)}</span>
+          <div className="flex items-center gap-2">
+            <button
+              className="btn-ghost py-2"
+              title="Start the next client from this event: same space, items and colours, no link or responses"
+              onClick={() => {
+                const copy = duplicateEvent(ev.id);
+                if (copy) router.push(`/events/${copy.id}`);
+              }}
+            >
+              <CopyPlus className="h-4 w-4" /> Duplicate
+            </button>
+            <span className="pill">{eventStatus(ev)}</span>
+          </div>
         </div>
 
         <div className="mt-5">
@@ -105,8 +140,9 @@ export default function EventWorkspace() {
         <div className="mt-5">
           {step === 1 && <BriefStep ev={ev} update={update} next={() => advance(2)} />}
           {step === 2 && <ConceptStep ev={ev} update={update} next={() => advance(3)} />}
-          {step === 3 && <LayoutStep ev={ev} update={update} next={() => advance(4)} />}
-          {step === 4 && <BudgetStep ev={ev} update={update} />}
+          {step === 3 && <ItemsStep ev={ev} items={db.items} update={update} next={() => advance(4)} />}
+          {step === 4 && <LayoutStep ev={ev} update={update} next={() => advance(5)} />}
+          {step === 5 && <BudgetStep ev={ev} items={db.items} update={update} sync={sync} />}
         </div>
       </main>
     </>
@@ -127,23 +163,6 @@ function Panel({ title, sub, badge, children }: { title: string; sub: string; ba
       </div>
       <div className="mt-5">{children}</div>
     </section>
-  );
-}
-
-function Segmented<T extends string>({ value, options, onChange }: { value: T; options: { v: T; label: string }[]; onChange: (v: T) => void }) {
-  return (
-    <div className="inline-flex flex-wrap rounded-xl border border-line bg-canvas p-1 text-sm">
-      {options.map((o) => (
-        <button
-          key={o.v}
-          type="button"
-          onClick={() => onChange(o.v)}
-          className={`rounded-lg px-3 py-1.5 font-semibold transition ${value === o.v ? "bg-sage-soft text-forest" : "text-muted hover:text-ink"}`}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
   );
 }
 
@@ -175,7 +194,7 @@ function BriefStep({ ev, update, next }: StepProps) {
     r.readAsDataURL(f);
   };
 
-  const ok = ev.couple.trim().length > 0 && ev.guests >= 10;
+  const ok = ev.couple.trim().length > 0 && ev.guests >= 10 && spaceOk(ev.space);
 
   return (
     <Panel title="Client brief" sub="What the couple told you. Everything else is generated from this.">
@@ -194,7 +213,15 @@ function BriefStep({ ev, update, next }: StepProps) {
         </div>
         <div>
           <span className="label">Venue type</span>
-          <Segmented value={ev.venueType} options={VENUES.map((v) => ({ v, label: v }))} onChange={(v) => update({ venueType: v })} />
+          <Segmented
+            value={ev.venueType}
+            options={VENUES.map((v) => ({ v, label: v }))}
+            onChange={(v) => {
+              // keep the room size in step with the venue unless the planner has typed their own
+              const roomIsDefault = ev.space.kind === "room" && sameSize(ev.space, defaultSpace("room", ev.venueType));
+              update({ venueType: v, ...(roomIsDefault ? { space: defaultSpace("room", v) } : {}) });
+            }}
+          />
         </div>
         <div>
           <label className="label" htmlFor="vname">
@@ -221,6 +248,8 @@ function BriefStep({ ev, update, next }: StepProps) {
           <input id="budget" inputMode="numeric" className="field" placeholder="45000" value={ev.budget ?? ""} onChange={(e) => update({ budget: numOrNull(e.target.value) })} />
         </div>
       </div>
+
+      <SpaceFields ev={ev} update={update} />
 
       <span className="label mt-5">Style</span>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
@@ -295,6 +324,60 @@ function BriefStep({ ev, update, next }: StepProps) {
         </button>
       </div>
     </Panel>
+  );
+}
+
+const sameSize = (a: Space, b: Space) => a.widthCm === b.widthCm && a.depthCm === b.depthCm && a.heightCm === b.heightCm;
+const SPACE_MIN = 20;
+const SPACE_MAX = 10000;
+const spaceOk = (sp: Space) => [sp.widthCm, sp.depthCm, sp.heightCm].every((n) => n >= SPACE_MIN && n <= SPACE_MAX);
+
+/** The space the vendor items must fit: a room, a stage wall or a round table, in cm. */
+function SpaceFields({ ev, update }: Omit<StepProps, "next">) {
+  const sp = ev.space;
+  const table = sp.kind === "table";
+  const set = (p: Partial<Space>) => {
+    const next = { ...sp, ...p };
+    if (next.kind === "table") next.depthCm = next.widthCm;
+    update({ space: next });
+  };
+  const cm = (v: string) => Math.min(SPACE_MAX, Math.round(numOrNull(v) ?? 0));
+  const fields: { key: "widthCm" | "depthCm" | "heightCm"; label: string }[] = table
+    ? [
+        { key: "widthCm", label: "Diameter (cm)" },
+        { key: "heightCm", label: "Height allowed above the table (cm)" },
+      ]
+    : [
+        { key: "widthCm", label: "Width (cm)" },
+        { key: "depthCm", label: "Depth (cm)" },
+        { key: "heightCm", label: "Height (cm)" },
+      ];
+
+  return (
+    <div className="mt-5 rounded-2xl border border-line bg-canvas p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold">Space for the items</div>
+          <p className="text-xs text-muted">Measure it once. Every item is checked against these sizes.</p>
+        </div>
+        <Segmented<SpaceKind> value={sp.kind} options={SPACE_KINDS} onChange={(k) => update({ space: defaultSpace(k, ev.venueType) })} />
+      </div>
+      <div className={`mt-3 grid gap-3 ${table ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
+        {fields.map((f) => (
+          <div key={f.key}>
+            <label className="label" htmlFor={`sp-${f.key}`}>
+              {f.label}
+            </label>
+            <input id={`sp-${f.key}`} inputMode="numeric" className="field" value={sp[f.key] || ""} onChange={(e) => set({ [f.key]: cm(e.target.value) })} />
+          </div>
+        ))}
+      </div>
+      {!spaceOk(sp) && (
+        <p className="mt-2 text-sm text-red-400">
+          Each size must be between {SPACE_MIN} and {SPACE_MAX} cm.
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -379,6 +462,7 @@ function ConceptStep({ ev, update, next }: StepProps) {
                 <RotateCcw className="h-3.5 w-3.5" /> Reset to {styleOf(ev.style).label}
               </button>
             </div>
+            <ThemeList ev={ev} update={update} />
             {ev.referenceImage && (
               <div className="overflow-hidden rounded-2xl border border-line">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -399,14 +483,59 @@ function ConceptStep({ ev, update, next }: StepProps) {
           <span />
         )}
         <button className="btn-primary" disabled={!concept} onClick={next}>
-          Build the layout <ArrowRight className="h-4 w-4" />
+          Choose items <ArrowRight className="h-4 w-4" />
         </button>
       </div>
     </Panel>
   );
 }
 
-/* ───────────────────────── 3 · Layout ───────────────────────── */
+const MAX_THEMES = 4;
+
+/** Colour themes the client can switch between on their page. Same scene and items, only colours change. */
+function ThemeList({ ev, update }: Omit<StepProps, "next">) {
+  const [name, setName] = useState("");
+  const full = ev.themes.length >= MAX_THEMES;
+  const save = () => {
+    const n = name.trim() || `Theme ${ev.themes.length + 1}`;
+    update({ themes: [...ev.themes, { name: n.slice(0, 40), palette: [...ev.palette] }] });
+    setName("");
+  };
+  return (
+    <div className="rounded-2xl border border-line bg-canvas p-4">
+      <div className="text-sm font-semibold">Colour themes for the client</div>
+      <p className="mt-0.5 text-xs text-muted">The client can switch between these on their page.</p>
+      <div className="mt-3 space-y-2">
+        {ev.themes.map((t, i) => (
+          <div key={i} className="flex items-center gap-2 text-sm">
+            <Swatches colors={t.palette} className="h-4 w-4" />
+            <span className="min-w-0 flex-1 truncate">{t.name}</span>
+            <button className="text-xs font-semibold text-forest hover:underline" onClick={() => update({ palette: [...t.palette] })}>
+              Use
+            </button>
+            <button
+              className="text-muted hover:text-red-400 disabled:opacity-30"
+              aria-label={`Remove ${t.name}`}
+              disabled={ev.themes.length <= 1}
+              onClick={() => update({ themes: ev.themes.filter((_, j) => j !== i) })}
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="mt-3 flex gap-2">
+        <input className="cell w-full border-line bg-card text-sm" placeholder="Name, e.g. Ivory & sage" value={name} maxLength={40} onChange={(e) => setName(e.target.value)} disabled={full} />
+        <button className="btn-ghost shrink-0 px-3 py-1.5 text-xs" onClick={save} disabled={full}>
+          <Plus className="h-3.5 w-3.5" /> Save palette
+        </button>
+      </div>
+      {full && <p className="mt-1.5 text-xs text-muted">Up to {MAX_THEMES} themes.</p>}
+    </div>
+  );
+}
+
+/* ───────────────────────── 4 · Layout ───────────────────────── */
 
 function LayoutStep({ ev, update, next }: StepProps) {
   const scene = useRef<VenueSceneHandle>(null);
@@ -533,7 +662,7 @@ function LayoutStep({ ev, update, next }: StepProps) {
 
       <div className="mt-6 flex justify-end">
         <button className="btn-primary" onClick={next}>
-          Continue to budget <ArrowRight className="h-4 w-4" />
+          Continue to quote <ArrowRight className="h-4 w-4" />
         </button>
       </div>
     </Panel>
@@ -549,12 +678,12 @@ function Control({ label, children }: { label: string; children: React.ReactNode
   );
 }
 
-/* ───────────────────────── 4 · Budget & share ───────────────────────── */
+/* ───────────────────────── 5 · Quote & share ───────────────────────── */
 
 const STATUS: LineStatus[] = ["Estimate", "Quoted", "Confirmed"];
 
-function BudgetStep({ ev, update }: Omit<StepProps, "next">) {
-  const t = totals(ev);
+function BudgetStep({ ev, items, update, sync }: Omit<StepProps, "next"> & { items: Item[]; sync: SyncState }) {
+  const t = totals(ev, items);
   const setLine = (id: string, p: Partial<BudgetLine>) => update({ lines: ev.lines.map((l) => (l.id === id ? { ...l, ...p } : l)) });
 
   useEffect(() => {
@@ -567,7 +696,9 @@ function BudgetStep({ ev, update }: Omit<StepProps, "next">) {
 
   return (
     <div className="space-y-5">
-      <Panel title="Budget & vendors" sub="Starts from typical figures. Replace each line with the vendor’s quote and mark it Quoted or Confirmed." badge="Estimates until quoted">
+      <ItemQuotePanel ev={ev} items={items} update={update} />
+
+      <Panel title="Budget & vendors" sub="Vendor items above count as Quoted. Other lines start from typical figures: replace each with the vendor’s quote." badge="Estimates until quoted">
         <div className="grid gap-3 sm:grid-cols-4">
           <Stat label="Total" value={rm(t.total)} />
           <Stat label="Client budget" value={rm(ev.budget)} />
@@ -653,8 +784,96 @@ function BudgetStep({ ev, update }: Omit<StepProps, "next">) {
         </div>
       </Panel>
 
-      <SharePanel ev={ev} update={update} total={t.total} />
+      <SharePanel ev={ev} items={items} update={update} total={t.total} sync={sync} />
     </div>
+  );
+}
+
+/** Vendor items from step 3 with their own prices. Read-only here; change quantities in the Items step. */
+function ItemQuotePanel({ ev, items, update }: Omit<StepProps, "next"> & { items: Item[] }) {
+  const q = itemQuote(ev, items);
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const notFitting = ev.placements.filter((p) => {
+    const it = byId.get(p.itemId);
+    return it && !checkFit(it, ev.space, p).fits;
+  }).length;
+
+  return (
+    <Panel title="Items from vendors" sub="Prices from each vendor’s catalogue, quantities from the Items step. Totals are worked out in sen, so they do not drift." badge={`${q.lines.length} items`}>
+      {q.lines.length === 0 ? (
+        <p className="rounded-2xl border border-dashed border-line bg-sage-tint/50 p-5 text-center text-sm text-muted">No vendor items placed yet. Add them in the Items step.</p>
+      ) : (
+        <div className="overflow-x-auto rounded-2xl border border-line">
+          <table className="w-full min-w-[560px] text-sm">
+            <thead className="bg-sage-tint text-left text-xs text-muted">
+              <tr>
+                <th className="px-3 py-2 font-semibold">Item</th>
+                <th className="px-3 py-2 font-semibold">Vendor</th>
+                <th className="px-3 py-2 text-right font-semibold">Qty</th>
+                <th className="px-3 py-2 text-right font-semibold">Unit</th>
+                <th className="px-3 py-2 text-right font-semibold">Subtotal</th>
+              </tr>
+            </thead>
+            <tbody>
+              {q.lines.map((l) => (
+                <tr key={l.itemId} className="border-t border-line">
+                  <td className="px-3 py-2">
+                    {l.name} <span className="text-xs text-muted">({l.priceUnit === "rent" ? "rent" : "buy"})</span>
+                  </td>
+                  <td className="px-3 py-2 text-muted">{l.vendor}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{l.qty}</td>
+                  <td className="px-3 py-2 text-right tabular-nums">{fmtSen(l.unitSen)}</td>
+                  <td className="px-3 py-2 text-right font-semibold tabular-nums">{fmtSen(l.subtotalSen)}</td>
+                </tr>
+              ))}
+              <tr className="border-t border-line">
+                <td className="px-3 py-2" colSpan={4}>
+                  <label className="flex items-center gap-3">
+                    <span>Delivery and set-up</span>
+                    <MoneyField sen={ev.deliverySen} onChange={(sen) => update({ deliverySen: sen })} label="Delivery and set-up fee in RM" />
+                  </label>
+                </td>
+                <td className="px-3 py-2 text-right font-semibold tabular-nums">{fmtSen(q.deliverySen)}</td>
+              </tr>
+              <tr className="border-t border-line bg-sage-tint">
+                <td className="px-3 py-2 font-semibold" colSpan={4}>
+                  Items total
+                </td>
+                <td className="px-3 py-2 text-right text-base font-bold tabular-nums">{fmtSen(q.totalSen)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      )}
+      {notFitting > 0 && (
+        <p className="mt-3 flex items-center gap-2 text-sm text-red-300">
+          <TriangleAlert className="h-4 w-4 shrink-0" /> {notFitting} placed {notFitting === 1 ? "item does" : "items do"} not fit the space. Fix it in the Items step before sending.
+        </p>
+      )}
+      {q.lines.length > 0 && <p className="mt-3 text-xs text-muted">If a line in the budget below covers the same thing as an item here, remove it so it is not counted twice.</p>}
+    </Panel>
+  );
+}
+
+/** RM input that stores integer sen. Keeps the typed text (e.g. "80.") until the field loses focus. */
+function MoneyField({ sen, onChange, label }: { sen: number; onChange: (sen: number) => void; label: string }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <span className="flex items-center gap-1 text-muted">
+      RM
+      <input
+        aria-label={label}
+        inputMode="decimal"
+        className="cell w-24 border-line bg-canvas text-right text-ink"
+        value={draft ?? (sen ? String(sen / 100) : "")}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          const n = numOrNull(e.target.value);
+          if (n !== null || e.target.value.trim() === "") onChange(Math.min(toSen(n ?? 0), 100_000_00));
+        }}
+        onBlur={() => setDraft(null)}
+      />
+    </span>
   );
 }
 
@@ -675,7 +894,15 @@ function Legend({ c, label }: { c: string; label: string }) {
   );
 }
 
-function SharePanel({ ev, update, total }: { ev: WeddingEvent; update: (p: Partial<WeddingEvent>) => void; total: number }) {
+const SYNC_TEXT: Record<SyncState, string> = {
+  off: "",
+  syncing: "Saving the client page…",
+  live: "Client page is up to date. Responses from the client’s phone show here within a few seconds.",
+  error: "Could not reach the app server. The page only opens in this browser until it reconnects.",
+  taken: "Another browser already published this link on the server. Change the page link above to publish from here.",
+};
+
+function SharePanel({ ev, items, update, total, sync }: { ev: WeddingEvent; items: Item[]; update: (p: Partial<WeddingEvent>) => void; total: number; sync: SyncState }) {
   const slug = ev.share.slug || slugify(ev.couple);
   const [origin, setOrigin] = useState("");
   const [qr, setQr] = useState<string | null>(null);
@@ -683,6 +910,10 @@ function SharePanel({ ev, update, total }: { ev: WeddingEvent; update: (p: Parti
   const url = `${origin}/e/${slug}`;
   const setShare = (p: Partial<WeddingEvent["share"]>) => update({ share: { ...ev.share, slug, ...p } });
   const taken = slugTaken(slug, ev.id);
+  const notFitting = ev.placements.some((p) => {
+    const it = items.find((i) => i.id === p.itemId);
+    return it && !checkFit(it, ev.space, p).fits;
+  });
 
   useEffect(() => {
     if (!ev.share.published || !origin) return;
@@ -690,7 +921,7 @@ function SharePanel({ ev, update, total }: { ev: WeddingEvent; update: (p: Parti
   }, [ev.share.published, url, origin]);
 
   return (
-    <Panel title="Share with the client" sub="A private proposal page with the concept, 3D layout and your captured views. The couple can approve or ask for changes.">
+    <Panel title="Share with the client" sub="A private page with the concept, the 3D layout, the items and your captured views. The couple can switch colour themes, then approve or ask for changes.">
       <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
         <div>
           <label className="label" htmlFor="slug">
@@ -704,41 +935,49 @@ function SharePanel({ ev, update, total }: { ev: WeddingEvent; update: (p: Parti
         </div>
         <label className="flex items-center gap-2 pb-2.5 text-sm">
           <input type="checkbox" checked={ev.share.showBudget} onChange={(e) => setShare({ showBudget: e.target.checked })} className="accent-[#c27650]" />
-          Show total ({rm(total)}) to client
+          Show the quote ({rm(total)}) to the client
         </label>
       </div>
 
       {ev.share.published ? (
-        <div className="mt-5 grid gap-4 rounded-2xl border border-sage/40 bg-sage-tint p-4 sm:grid-cols-[auto_1fr]">
-          {qr ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={qr} alt="QR code" className="h-28 w-28 rounded-lg" />
-          ) : (
-            <div className="h-28 w-28 rounded-lg bg-card" />
-          )}
-          <div className="min-w-0">
-            <div className="font-semibold text-forest">Proposal is live</div>
-            <div className="mt-1 break-all font-mono text-sm">{url}</div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              <a href={`/e/${slug}`} target="_blank" className="btn-ghost py-2">
-                <ExternalLink className="h-4 w-4" /> Open page
-              </a>
-              <button className="btn-ghost py-2" onClick={() => navigator.clipboard?.writeText(url)}>
-                <Copy className="h-4 w-4" /> Copy link
-              </button>
-              <button className="btn-ghost py-2" onClick={() => setShare({ published: false })}>
-                Unpublish
-              </button>
+        <>
+          <div className="mt-5 grid gap-4 rounded-2xl border border-sage/40 bg-sage-tint p-4 sm:grid-cols-[auto_1fr]">
+            {qr ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={qr} alt="QR code" className="h-28 w-28 rounded-lg" />
+            ) : (
+              <div className="h-28 w-28 rounded-lg bg-card" />
+            )}
+            <div className="min-w-0">
+              <div className="font-semibold text-forest">Client page is live</div>
+              <div className="mt-1 break-all font-mono text-sm">{url}</div>
+              {SYNC_TEXT[sync] && <p className={`mt-1 text-xs ${sync === "error" || sync === "taken" ? "text-red-300" : "text-muted"}`}>{SYNC_TEXT[sync]}</p>}
+              <div className="mt-3 flex flex-wrap gap-2">
+                <a href={`/e/${slug}`} target="_blank" className="btn-ghost py-2">
+                  <ExternalLink className="h-4 w-4" /> Open page
+                </a>
+                <button className="btn-ghost py-2" onClick={() => navigator.clipboard?.writeText(url)}>
+                  <Copy className="h-4 w-4" /> Copy link
+                </button>
+                <button className="btn-ghost py-2" onClick={() => setShare({ published: false })}>
+                  Unpublish
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+          <MessagePanel ev={ev} url={url} totalSen={ev.share.showBudget ? toSen(total) : null} />
+        </>
       ) : (
         <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
           <p className="text-sm text-muted">
-            {ev.shots.length === 0 ? "Tip: capture a few views in the Layout step first — they become the cover images." : `${ev.shots.length} captured view(s) will be included.`}
+            {notFitting
+              ? "Some placed items do not fit the space. You can still share, but fix them first if you can."
+              : ev.shots.length === 0
+                ? "Tip: capture a few views in the Layout step first. They become the cover images."
+                : `${ev.shots.length} captured view(s) will be included.`}
           </p>
-          <button className="btn-primary" disabled={taken || !slug} onClick={() => setShare({ published: true })}>
-            <Send className="h-4 w-4" /> Share proposal
+          <button className="btn-primary" disabled={taken || !slug} onClick={() => setShare({ published: true, publishedAt: ev.share.publishedAt ?? Date.now() })}>
+            <Send className="h-4 w-4" /> Share with client
           </button>
         </div>
       )}
@@ -766,7 +1005,65 @@ function SharePanel({ ev, update, total }: { ev: WeddingEvent; update: (p: Parti
           </div>
         </div>
       )}
-      <p className="mt-5 text-xs text-muted">Local demo: the proposal and responses are saved in this browser until the backend is connected.</p>
+      <p className="mt-5 text-xs text-muted">
+        Demo server: the client page is kept in the app server’s memory, so it is cleared when the server restarts. Your events stay saved in this browser.
+      </p>
     </Panel>
+  );
+}
+
+const STUDIO_KEY = "protodrop:studio";
+
+/** Ready-to-send WhatsApp text in English, Bahasa Melayu or Chinese. The price always comes from the quote, never typed. */
+function MessagePanel({ ev, url, totalSen }: { ev: WeddingEvent; url: string; totalSen: number | null }) {
+  const [lang, setLang] = useState<Lang>("en");
+  const [studio, setStudio] = useState(STUDIO);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    const saved = window.localStorage.getItem(STUDIO_KEY);
+    if (saved) setStudio(saved);
+  }, []);
+  const text = clientMessage(lang, { client: ev.couple, studio: studio.trim() || STUDIO, url, totalSen });
+
+  return (
+    <div className="mt-4 rounded-2xl border border-line bg-canvas p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm font-semibold">
+          <MessageCircle className="h-4 w-4 text-forest" /> Message to the client
+        </div>
+        <Segmented<Lang> value={lang} options={LANGS} onChange={setLang} />
+      </div>
+      <label className="label mt-3" htmlFor="studio">
+        Your business name
+      </label>
+      <input
+        id="studio"
+        className="field"
+        value={studio}
+        maxLength={60}
+        onChange={(e) => {
+          setStudio(e.target.value);
+          window.localStorage.setItem(STUDIO_KEY, e.target.value);
+        }}
+      />
+      <textarea readOnly rows={5} className="field mt-3 resize-none font-mono text-xs leading-relaxed" value={text} aria-label="Message preview" />
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button
+          className="btn-ghost py-2"
+          onClick={() => {
+            navigator.clipboard?.writeText(text).then(() => {
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            });
+          }}
+        >
+          <Copy className="h-4 w-4" /> {copied ? "Copied" : "Copy message"}
+        </button>
+        <a href={whatsappLink(text)} target="_blank" rel="noopener noreferrer" className="btn-ghost py-2">
+          <MessageCircle className="h-4 w-4" /> Open WhatsApp
+        </a>
+      </div>
+      {lang !== "en" && <p className="mt-2 text-xs text-muted">Check the wording before sending; the translation has not been reviewed by a native speaker yet.</p>}
+    </div>
   );
 }

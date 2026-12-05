@@ -1,4 +1,5 @@
-import type { BudgetLine, WeddingEvent } from "./types";
+import type { BudgetLine, Item, WeddingEvent } from "./types";
+import { itemQuote } from "./quote";
 
 const id = () => Math.random().toString(36).slice(2, 9);
 
@@ -32,16 +33,25 @@ export function newLine(): BudgetLine {
   return { id: id(), category: "Other", item: "", vendor: "", qty: 1, unitCost: 0, status: "Estimate" };
 }
 
-export function totals(e: Pick<WeddingEvent, "lines" | "budget" | "guests">) {
-  const sum = (f: (l: BudgetLine) => boolean) => e.lines.filter(f).reduce((s, l) => s + l.qty * l.unitCost, 0);
-  const total = sum(() => true);
-  const confirmed = sum((l) => l.status === "Confirmed");
-  const quoted = sum((l) => l.status === "Quoted");
+/**
+ * Event totals in RM. Sums are taken in integer sen so they do not drift.
+ * Vendor items placed in the Items step (plus delivery) count as "Quoted": the price is the vendor's own.
+ */
+export function totals(e: Pick<WeddingEvent, "lines" | "budget" | "guests" | "placements" | "deliverySen">, items: Item[] = []) {
+  const sen = (l: BudgetLine) => Math.round(l.qty * l.unitCost * 100);
+  const sum = (f: (l: BudgetLine) => boolean) => e.lines.filter(f).reduce((s, l) => s + sen(l), 0);
+  const itemsSen = itemQuote(e, items).totalSen;
+  const linesSen = sum(() => true);
+  const confirmedSen = sum((l) => l.status === "Confirmed");
+  const quotedSen = sum((l) => l.status === "Quoted") + itemsSen;
+  const totalSen = linesSen + itemsSen;
+  const total = totalSen / 100;
   return {
     total,
-    confirmed,
-    quoted,
-    estimate: total - confirmed - quoted,
+    items: itemsSen / 100,
+    confirmed: confirmedSen / 100,
+    quoted: quotedSen / 100,
+    estimate: (totalSen - confirmedSen - quotedSen) / 100,
     perGuest: e.guests > 0 ? total / e.guests : null,
     remaining: e.budget !== null ? e.budget - total : null,
     usage: e.budget ? total / e.budget : null,

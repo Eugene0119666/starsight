@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarHeart, CircleHelp, LayoutGrid, Sparkles, Wallet } from "lucide-react";
-import { BRAND } from "@/lib/styles";
+import { CalendarHeart, CircleHelp, LayoutGrid, Package, Sparkles, Wallet } from "lucide-react";
+import { BRAND, STUDIO } from "@/lib/styles";
 
 const nav = [
   { href: "/", label: "Overview", icon: LayoutGrid, match: (p: string) => p === "/" },
   { href: "/events", label: "Events", icon: CalendarHeart, match: (p: string) => p.startsWith("/events") },
+  { href: "/items", label: "Items", icon: Package, match: (p: string) => p.startsWith("/items") },
   { href: "/budgets", label: "Budgets", icon: Wallet, match: (p: string) => p.startsWith("/budgets") },
 ];
 
@@ -32,7 +33,7 @@ export function Sidebar() {
       <div className="mt-6 flex items-center gap-3 rounded-2xl border border-line bg-card px-3 py-3">
         <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sage-soft text-sm font-bold text-forest">S</span>
         <div className="leading-tight">
-          <div className="text-sm font-semibold">Studio Bunga</div>
+          <div className="text-sm font-semibold">{STUDIO}</div>
           <div className="text-xs text-muted">Wedding planning team</div>
         </div>
       </div>
