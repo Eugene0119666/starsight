@@ -108,9 +108,9 @@ export const FLOWER_GARDEN: GardenKit = {
 
 export const KITS: Record<KitId, VenueKit> = { "village-hall": VILLAGE_HALL, "flower-garden": FLOWER_GARDEN };
 
-/** The kit a space uses, or null. Only rooms have one. */
-export function kitOf(space: Pick<Space, "kind" | "kit">): VenueKit | null {
-  return space.kind === "room" && space.kit ? (KITS[space.kit] ?? null) : null;
+/** The kit a space uses, or null. Only rooms have one, and a venue model (lib/venue-model) takes its place. */
+export function kitOf(space: Pick<Space, "kind" | "kit" | "venueModel">): VenueKit | null {
+  return space.kind === "room" && space.kit && !space.venueModel ? (KITS[space.kit] ?? null) : null;
 }
 
 export function kitSpace(kit: VenueKit): Space {

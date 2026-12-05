@@ -18,9 +18,9 @@ A planner shows a client the event space in 3D before setup day, using the vendo
 |---|---|---|---|
 | 0 | Items | Vendor adds an item: photo, real size in cm, price (rent or sale), colours, optional 3D model, the photo and model picked from Assets or uploaded there. It waits for review | `app/(workspace)/items/new/page.tsx`, `components/ItemForm.tsx`, `lib/items.ts` |
 | 0 | Item page | Vendor checks it: Approve, Needs a new model, or Reject, with a note. Items with a GLB show the model inside an outline of the typed size, with the size test (width and depth within 10% when scaled by height). Changing size or price sends an approved item back for review | `app/(workspace)/items/[id]/page.tsx`, `components/ModelCheck.tsx`, `lib/model-size.ts` |
-| 1 | Brief & space | Planner fills the brief and picks the space: room, stage wall or round table, with width, depth and height in cm. A room can take a venue look, "Village hall" or "Flower garden", drawn in code around the measured floor (see "A venue from one photo") | `app/(workspace)/events/[id]/page.tsx` (BriefStep, SpaceFields, VenueLook), `lib/venue-kit.ts` |
+| 1 | Brief & space | Planner fills the brief and picks the space: room, stage wall or round table, with width, depth and height in cm. A room can take a venue look, "Village hall" or "Flower garden", drawn in code around the measured floor (see "A venue from one photo"), or a "Venue model (GLB)": the whole venue as one model, scaled to the measured width, with a report of how far its length and height are from the typed sizes (see "A venue as one model") | `app/(workspace)/events/[id]/page.tsx` (BriefStep, SpaceFields, VenueLook, VenueModelPanel), `lib/venue-kit.ts`, `lib/venue-model.ts` |
 | 2 | Concept | Draft concept from a template, edit the palette, save up to 4 colour themes for the client | same file (ConceptStep, ThemeList), `lib/styles.ts` |
-| 3 | Items | Add approved items, drag them on a top view or in a 3D view, both to scale, rotate, set quantity and tint. The 3D view loads each item's Hi3D GLB (stand-in shapes for items without one), has overview, eye-level and top cameras, and can capture views for the client. Each item gets a fit badge, e.g. "Too wide by 20 cm" | `components/ItemsStep.tsx`, `components/SpacePlan.tsx`, `components/ItemScene.tsx`, `components/FitBadge.tsx`, `lib/fit.ts` |
+| 3 | Items | Add approved items, drag them on a top view or in a 3D view, both to scale, rotate, set quantity and tint. The 3D view loads each item's Hi3D GLB (stand-in shapes for items without one), has overview, eye-level and top cameras, and can capture views for the client. With a venue model the walls facing the camera and the roof step aside, items go on an area (floor, stage, lawn) and stay on it, and buttons above the selected item rotate, copy or remove it. Each item gets a fit badge, e.g. "Too wide by 20 cm" | `components/ItemsStep.tsx`, `components/SpacePlan.tsx`, `components/ItemScene.tsx`, `components/FitBadge.tsx`, `lib/fit.ts` |
 | 4 | Layout | Procedural 3D venue (three.js), live colours, capture views for the client. Not to scale | same file (LayoutStep), `components/VenueScene.tsx` |
 | 5 | Quote & share | Vendor items with their prices plus delivery, the rest of the budget, a client link with QR code, and a WhatsApp message in English, Bahasa Melayu or 中文 | same file (BudgetStep, ItemQuotePanel, SharePanel, MessagePanel), `lib/quote.ts`, `lib/budget.ts`, `lib/messages.ts` |
 | 6 | Client page | Client opens `/e/[slug]` on their own phone, looks at the vendors' items in their space in 3D (to scale, with the planner's tints) or the venue mood, switches colour themes, reads the itemised quote, presses Approve or Request changes | `app/e/[slug]/page.tsx`, `app/api/share/[slug]/` |
@@ -72,7 +72,7 @@ protodrop/
 │   ├── venue-kit-3d.ts                 B  draws a venue kit: the hall with photo crops, or the garden
 │   ├── ModelCheck.tsx                  B  model preview and size test on the item page
 │   ├── Hi3dConnect.tsx                 B  Hi3D connection card on the Assets page
-│   ├── Hi3dMakeModel.tsx               B  "Make 3D model with Hi3D" on the item page
+│   ├── Hi3dMakeModel.tsx               B  "Make 3D model with Hi3D" on the item page: up to 4 pictures, video frames, description
 │   ├── VenueScene.tsx                  B  procedural 3D venue (step 4, not to scale)
 │   └── Stepper.tsx, Sidebar.tsx, TopBar.tsx, EventCards.tsx, PaletteEditor.tsx, Segmented.tsx
 ├── lib/
@@ -80,6 +80,9 @@ protodrop/
 │   ├── fit.ts                          C/B fit check in cm (used by the top view and the 3D view)
 │   ├── model-size.ts                   B  size test: model scaled by height, width and depth within 10%
 │   ├── venue-kit.ts                    B  venue kits: hall pieces and garden layout for a measured space
+│   ├── venue-model.ts                  B  venue as one GLB: scale to width, size report, wall sides, areas (no three.js)
+│   ├── venue-load.ts                   B  reads a loaded venue's parts and fits it (browser)
+│   ├── video-frames.ts                 B  picks sharp, different frames from a video for Hi3D
 │   ├── glb.ts                          B  shared GLB loader and cache (paths and asset references)
 │   ├── assets.ts                       B  asset rules: references, upload limits, which items use a model
 │   ├── asset-store.ts                  B  asset library in the browser (IndexedDB)
@@ -101,11 +104,12 @@ protodrop/
 │   ├── share-client.ts                 C  publish, sync, send responses
 │   ├── image.ts                           photo resize before saving
 │   └── styles.ts                          brand name, style presets, template concept
-├── public/models/                      B  shrunk Hi3D GLBs (pelamin-set.glb)
+├── public/models/                      B  shrunk Hi3D GLBs (pelamin-set.glb) and the sample hall (sample-hall.glb)
 ├── public/venues/                      B  photo crops for the venue kits
 ├── docs/hi3d-proof/                    B  input, settings, task ID and credits for every model
 ├── scripts/shrink-model.mjs            B  shrinks a Hi3D GLB for the web (glTF Transform through npx)
-├── tests/                              C/B fit, quote, messages, seed, items, share store, model size, venue kit, assets, hi3d, storage
+├── scene-editor/                       B  Jinyang's standalone 360° scene editor (Python server, raw WebGL); its viewer logic is ported into the app
+├── tests/                              C/B fit, quote, messages, seed, items, share store, model size, venue kit, venue model, video frames, assets, hi3d, storage
 ├── vitest.config.mts
 └── package.json
 ```
@@ -157,6 +161,8 @@ To demo the client link on a phone, run the app on a laptop, open the event's st
 ## Hi3D from the app
 
 Before, every model meant running Hi3D in Antigravity and copying the GLB over by hand. Now the item page has **Make 3D model with Hi3D**: the item photo goes to Hi3D, the planner sees the price, confirms, and the finished model is shrunk, added to Assets and set on the item, back in review for the vendor.
+
+**More than one picture** (from Jinyang's editor): up to four pictures, in the order front, back, left, right, which the planner can reorder or remove. Besides photos, a short video walking round the item can give the frames: **Pick frames for me** splits the video into one stretch per free place and keeps the sharpest, best-lit moment of each, preferring ones that look different from those already picked; **Add the frame on screen** takes the paused frame. The video stays in the browser; only the kept frames are sent. An optional description goes with them, and **Décor template** fills one in from the item's name, category, size and colours. All pictures are resized together to stay under Vercel's 4.5 MB request limit.
 
 **How it connects, without Antigravity and without an API bill.** Hi3D's MCP (`https://agent.hi3d.ai/mcp`) is a normal web endpoint with a standard sign-in: OAuth 2.1 with PKCE, open client registration and refresh tokens. So the app server is simply one more MCP client, like Antigravity. The planner presses **Connect Hi3D** on the Assets page, signs in on hi3d.ai (the app never sees the password), and the server keeps the sign-in. Models use that account's personal credits, the same credits Antigravity uses. The paid API (Hi3D API or fal.ai, about USD 2.10 a model) is not needed.
 
@@ -218,6 +224,16 @@ The badminton court on the floor is drawn at its real size (13.40 × 6.10 m), wh
 
 **Flower garden** (seeded event "Hana & Irfan"): an oval lawn just big enough to hold the measured area, with flower beds all round, shrubs and trees behind and beside it, a stone path and a sky. The front is left open so the camera looks across the lawn as in the photo. The layout comes from a fixed seed, so the same size always gives the same garden. Plants are drawn as instanced shapes: a full garden is a few draw calls. The dashed line on the grass is the measured area the items are checked against.
 
+## A venue as one model
+
+From Jinyang's scene editor (`scene-editor/`, merged with his commits). Pick **Venue model (GLB)** under Venue look: it starts with his sample village hall (`public/models/sample-hall.glb`, 8.40 × 14.50 m, walls 3.68 m), and **Pick another model** takes any GLB from Assets.
+
+- **Scale:** the model is centred and scaled so its width is the measured width; its floor's top is set at 0. Length and height then come from the model, and the brief says how far they are from the typed depth and height, with a button to copy them over. Height is the wall height when the walls are named, else the whole model. Items are still checked against the typed sizes.
+- **Cutaway:** parts named `Front wall …`, `Rear wall …`, `Left wall …`, `Right wall …` and `Roof …` (his naming) hide when the camera is outside that wall or above the walls, so the overview looks into the venue like a doll's house and the eye-level view sees through the near wall. Unnamed parts set in a wall (windows, drapes) go with that wall, and unnamed parts above the walls (trusses, lights) go with the roof. A model in one piece (a scan, a Hi3D venue) has nothing to hide and shows whole. Tick off **Cutaway** to see it all.
+- **Areas:** parts named floor, ground, stage, platform, deck, lawn or grass, flat and at least 45 cm each way, become areas to place items on. The widest part sets an area's height (so a speaker hung on the stage wall does not lift the stage), the floor is pulled in from the walls and stops at a stage that runs across one end. With no named ground, most of the room is used, as in his editor. In step 3, **Place on** picks the area new items go on, **Move selected here** moves the selected item, items stand on their area's top and stay on it when dragged.
+- **Client page:** the venue model is sent with the proposal like the items' models, and only a built-in file or an uploaded asset is accepted.
+- **Not ported:** his photo-to-scene step (`Scene Builder - Photos to 3D.html`, `visual_layout.py`) needs a Codex CLI signed in on the same computer, so it stays a local tool. His scale handle is left out because item sizes are the vendor's measured sizes.
+
 ## Known limits
 
 - Without `DATABASE_URL`, client pages live in the app server's memory: they are cleared when the server restarts. With it they live in Neon. The Vercel Blob path has been built but not yet tried on a real Blob store.
@@ -226,6 +242,7 @@ The badminton court on the floor is drawn at its real size (13.40 × 6.10 m), wh
 - The WhatsApp link (`wa.me`) and the Bahasa Melayu and 中文 wording are not checked yet.
 - The 3D venue in step 4 is procedural and not to scale. The top view and the 3D view in step 3 are to scale.
 - The 3D view shows one unit of each placement, and does not check whether items overlap.
+- On a venue model, the fit badge checks the typed space, not the area: an item deeper than the stage is centred on it and shows as outside the space.
 - Only the pelamin has a Hi3D model, made from a simulated picture. Hi3D returns a whole set as one mesh, so its parts cannot be moved separately.
 - Tint recolours the whole model: shading comes from the model, colour from the tint.
 - The asset library is kept per browser. Another laptop starts with an empty library, and clearing site data empties it. Models sent with a client link are kept with the page: in server memory without a database (cleared on restart, 30 MB each, 300 MB in all), else in Blob or `.data/files`.

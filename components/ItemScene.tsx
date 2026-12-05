@@ -1,6 +1,7 @@
 "use client";
 
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from "react";
+import { Copy, RotateCw, Trash2 } from "lucide-react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
@@ -10,6 +11,8 @@ import { asArray, loadModel } from "@/lib/glb";
 import { modelSize, type ModelSize } from "@/lib/model-size";
 import type { Item, Placement, Space } from "@/lib/types";
 import { kitOf } from "@/lib/venue-kit";
+import { partsOf } from "@/lib/venue-load";
+import { areaFor, clampToArea, fitVenue, hiddenSides, venueModelOf, type Area, type Side, type VenueFit } from "@/lib/venue-model";
 
 /**
  * The event space in 3D, to scale (1 unit = 1 m), with the vendors' items where the planner placed them.
@@ -18,6 +21,9 @@ import { kitOf } from "@/lib/venue-kit";
  * inside the space), drag elsewhere to look around. Tint recolours the model without regenerating it.
  * Fit is still decided by checkFit on the typed sizes; a red outline marks an item that does not fit.
  * A room with a venue kit (lib/venue-kit) is drawn as that venue (a hall or a garden), built in code at the measured size.
+ * A room with a venue model (lib/venue-model, from Jinyang's scene editor) is drawn from that GLB, scaled to the measured
+ * width. The walls facing the camera and the roof step aside (cutaway), and items stand on the area they are placed on
+ * (floor, stage, lawn) and stay inside it.
  *
  * Coordinates: placement xCm → x, zCm (towards the back) → −z. The back wall is at −z, guests stand at +z.
  */
@@ -42,6 +48,14 @@ export interface ItemSceneProps {
   /** Hide the room (walls, grid) to show a single item. */
   bare?: boolean;
   className?: string;
+  /** Venue model: hide the walls facing the camera and the roof seen from above. On unless false. */
+  cutaway?: boolean;
+  /** Venue model: outline this area (its key) and look at it when it changes. */
+  activeArea?: string | null;
+  /** Buttons over the selected item. Each one shows only when given. */
+  onRotate?: (placementId: string) => void;
+  onDuplicate?: (placementId: string) => void;
+  onRemove?: (placementId: string) => void;
 }
 
 /* ───────── tint: keep the model's shading, take the colour from the tint ───────── */
@@ -127,6 +141,8 @@ interface Node {
   tints: TintUniforms[];
   /** Current tint, applied again to the model's materials when the model arrives after the stand-in. */
   tint: string | null;
+  /** Typed height in metres, for the buttons above the selected item. */
+  height: number;
   owned: (THREE.BufferGeometry | THREE.Material)[];
   disposed: boolean;
 }
@@ -139,7 +155,16 @@ const WALL = "#c4b7a3";
 const SELECTED = "#ece6da";
 const BAD = "#f87171";
 const FOOT = "#8a7f6c";
+const AREA_LINE = "#ffc738";
 
+/** A venue model in the scene. The meshes belong to the shared GLB cache, so they are never disposed here. */
+interface Venue {
+  holder: THREE.Group;
+  fit: VenueFit;
+  parts: { mesh: THREE.Mesh; side: Side }[];
+  /** Sides hidden now, as a key, so visibility changes only when the camera crosses a wall. */
+  hidden: string;
+}
 /* ───────── component ───────── */
 
 interface Ctx {
@@ -152,18 +177,28 @@ interface Ctx {
   sun: THREE.DirectionalLight;
   /** The venue kit drawn for the current space, if it has one. */
   kit: BuiltKit | null;
+  venue: Venue | null;
+  /** Outline of the active area of the venue model. */
+  areaLine: THREE.LineLoop | null;
   nodes: Map<string, Node>;
   invalidate: () => void;
   setView: (v: CameraView) => void;
 }
 
 const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene(props, ref) {
-  const { space, placements, items, selectedId, bare = false, className = "" } = props;
+  const { space, placements, items, selectedId, bare = false, className = "", activeArea = null } = props;
   const mountRef = useRef<HTMLDivElement>(null);
+  const gizmoRef = useRef<HTMLDivElement>(null);
   const ctxRef = useRef<Ctx | null>(null);
   const propsRef = useRef(props);
   propsRef.current = props;
-  const spaceKey = `${space.kind}|${space.widthCm}|${space.depthCm}|${space.heightCm}|${space.kit ?? ""}|${bare}`;
+  const venueUrl = bare ? null : venueModelOf(space);
+  const spaceKey = `${space.kind}|${space.widthCm}|${space.depthCm}|${space.heightCm}|${space.kit ?? ""}|${venueUrl ?? ""}|${bare}`;
+  /** The loaded venue model's fit, so items and the area outline update when it arrives. */
+  const [venueFit, setVenueFit] = useState<VenueFit | null>(null);
+  const gizmo = !!(props.onRotate || props.onDuplicate || props.onRemove);
+  /** The latest venue load, so a slow load for an old space is dropped. */
+  const venueToken = useRef<object | null>(null);
 
   useImperativeHandle(ref, () => ({
     capture: () => {
@@ -291,10 +326,41 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
     const ro = new ResizeObserver(resize);
     ro.observe(mount);
 
+    /** Keep the buttons above the selected item, or hide them when it is off screen. */
+    const tip = new THREE.Vector3();
+    const placeGizmo = () => {
+      const g = gizmoRef.current;
+      if (!g) return;
+      const sel = propsRef.current.selectedId;
+      const n = sel ? ctxRef.current?.nodes.get(sel) : undefined;
+      if (n) {
+        tip.copy(n.group.position);
+        tip.y += n.height + 0.12;
+        tip.project(camera);
+      }
+      const show = !!n && tip.z < 1 && Math.abs(tip.x) < 1.05 && Math.abs(tip.y) < 1.05;
+      g.style.visibility = show ? "visible" : "hidden";
+      if (!show) return;
+      const x = Math.min(mount.clientWidth - 64, Math.max(64, ((tip.x + 1) / 2) * mount.clientWidth));
+      const y = Math.max(84, ((1 - tip.y) / 2) * mount.clientHeight); // below the name tag in the corner
+      g.style.transform = `translate(${x}px, ${y}px) translate(-50%, -100%)`;
+    };
+
     // render only when something changed: idle laptops and phones stay cool
     let raf = 0;
     const loop = () => {
       const moved = controls.update();
+      // venue model: the walls between the camera and the room, and the roof seen from above, step aside
+      const venue = ctxRef.current?.venue;
+      if (venue) {
+        const hide = propsRef.current.cutaway === false ? new Set<Side>() : hiddenSides(camera.position, venue.fit);
+        const key = [...hide].sort().join(",");
+        if (key !== venue.hidden) {
+          venue.hidden = key;
+          for (const p of venue.parts) p.mesh.visible = !hide.has(p.side);
+          dirty = true;
+        }
+      }
       // roof trusses show from inside the hall and step aside once the camera is above the walls
       const kit = ctxRef.current?.kit;
       if (kit) {
@@ -307,6 +373,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       if (moved || dirty) {
         dirty = false;
         renderer.render(scene, camera);
+        placeGizmo();
       }
       raf = requestAnimationFrame(loop);
     };
@@ -339,6 +406,8 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       if (!id) return;
       p.onSelect?.(id);
       const pl = p.placements.find((x) => x.id === id);
+      // drag on the plane the item stands on (the stage's top for an item on the stage)
+      floor.constant = -(ctxRef.current?.nodes.get(id)?.group.position.y ?? 0);
       if (!p.onMove || !pl || !ray.ray.intersectPlane(floor, hit)) return;
       controls.enabled = false; // runs before OrbitControls' own listener (capture phase), so no orbit starts
       drag = { id, dx: pl.xCm / 100 - hit.x, dz: -pl.zCm / 100 - hit.z, pointer: e.pointerId };
@@ -359,7 +428,11 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       if (!pl || !it) return;
       const snap = (n: number) => Math.round(n / 5) * 5;
       const want = { xCm: snap((hit.x + drag.dx) * 100), zCm: snap(-(hit.z + drag.dz) * 100), rotationDeg: pl.rotationDeg };
-      const c = clampToSpace(it, p.space, want);
+      const inSpace = clampToSpace(it, p.space, want);
+      // on a venue model the item also stays on its area
+      const venue = ctxRef.current?.venue;
+      const area = venue ? areaFor(venue.fit.areas, pl.area) : null;
+      const c = area ? clampToArea(footprint(it, pl.rotationDeg), area, inSpace) : inSpace;
       const xCm = snap(c.xCm);
       const zCm = snap(c.zCm);
       if (xCm !== pl.xCm || zCm !== pl.zCm) p.onMove?.(pl.id, xCm, zCm);
@@ -377,7 +450,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
     el.addEventListener("pointerup", onUp);
     el.addEventListener("pointercancel", onUp);
 
-    ctxRef.current = { renderer, scene, camera, controls, room, itemsRoot, sun, kit: null, nodes: new Map(), invalidate, setView };
+    ctxRef.current = { renderer, scene, camera, controls, room, itemsRoot, sun, kit: null, venue: null, areaLine: null, nodes: new Map(), invalidate, setView };
     resize();
     loop();
 
@@ -394,6 +467,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
         for (const n of c.nodes.values()) disposeNode(n);
         disposeGroup(c.room);
         c.kit?.dispose();
+        if (c.areaLine) disposeGroup(c.areaLine);
       }
       envTex.dispose();
       renderer.dispose();
@@ -413,12 +487,30 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       c.kit.dispose();
       c.kit = null;
     }
+    if (c.venue) {
+      c.scene.remove(c.venue.holder); // its meshes belong to the GLB cache
+      c.venue = null;
+    }
+    setVenueFit(null);
     const kit = bare ? null : kitOf(space);
     const W = space.widthCm / 100;
     const D = (space.kind === "table" ? space.widthCm : space.depthCm) / 100;
     const H = space.heightCm / 100;
     const span = Math.max(W, D, 1.5);
     const own = <T extends THREE.Object3D>(o: T) => (c.room.add(o), o);
+    const plainRoom = () => {
+      const fl = own(new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ color: FLOOR, roughness: 0.95 })));
+      fl.rotation.x = -Math.PI / 2;
+      fl.receiveShadow = true;
+      own(grid(W, D));
+      const wall = own(new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshStandardMaterial({ color: WALL, roughness: 1 })));
+      wall.position.set(0, H / 2, -D / 2);
+      wall.receiveShadow = true;
+      // height limit: a line where the ceiling (or the stage's allowed height) is
+      own(rect(W, D, H, "#948e82"));
+    };
+    const token = {};
+    venueToken.current = token;
 
     if (bare) {
       const catcher = own(new THREE.Mesh(new THREE.PlaneGeometry(span * 3, span * 3), new THREE.ShadowMaterial({ opacity: 0.35 })));
@@ -432,6 +524,36 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
         const skirt = own(new THREE.Mesh(new THREE.CylinderGeometry(W / 2, W / 2 + 0.02, 0.72, 64, 1, true), new THREE.MeshStandardMaterial({ color: "#e4ddd0", roughness: 1 })));
         skirt.position.y = -0.4;
         own(ring(W / 2, H, "#948e82"));
+      } else if (venueUrl) {
+        // the measured space as a dashed box, so a model longer or lower than the typed sizes shows it
+        own(rect(W - 0.02, D - 0.02, H, "#948e82"));
+        loadModel(venueUrl)
+          .then(({ scene }) => {
+            if (venueToken.current !== token || ctxRef.current !== c) return;
+            const model = scene.clone(true);
+            const parts = partsOf(model);
+            const fit = fitVenue(parts, space.widthCm);
+            parts.forEach((p, i) => {
+              // walls and roof would darken the room they enclose; furniture and the stage cast shadows
+              p.mesh.castShadow = fit.sides[i] === "keep";
+              p.mesh.receiveShadow = true;
+            });
+            const holder = new THREE.Group();
+            holder.scale.setScalar(fit.scale);
+            holder.position.set(...fit.offset);
+            holder.add(model);
+            c.scene.add(holder);
+            c.venue = { holder, fit, parts: parts.map((p, i) => ({ mesh: p.mesh, side: fit.sides[i] })), hidden: "" };
+            setVenueFit(fit);
+            c.invalidate();
+          })
+          .catch((e: unknown) => {
+            if (venueToken.current !== token || ctxRef.current !== c) return;
+            // the planner sees why on the brief and in the items step; here the room stays usable
+            console.warn("Venue model:", e);
+            plainRoom();
+            c.invalidate();
+          });
       } else if (kit) {
         // the venue built at the measured size. Indoors the dashed line marks the clear height the items are checked
         // against; outdoors it marks the measured area on the grass, where it can be seen from every side.
@@ -440,17 +562,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
         if (kit.type === "garden") {
           own(rect(W, D, 0.015, "#f4f1e6"));
         } else own(rect(W - 0.02, D - 0.02, H, "#948e82"));
-      } else {
-        const fl = own(new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ color: FLOOR, roughness: 0.95 })));
-        fl.rotation.x = -Math.PI / 2;
-        fl.receiveShadow = true;
-        own(grid(W, D));
-        const wall = own(new THREE.Mesh(new THREE.PlaneGeometry(W, H), new THREE.MeshStandardMaterial({ color: WALL, roughness: 1 })));
-        wall.position.set(0, H / 2, -D / 2);
-        wall.receiveShadow = true;
-        // height limit: a line where the ceiling (or the stage's allowed height) is
-        own(rect(W, D, H, "#948e82"));
-      }
+      } else plainRoom();
     }
 
     const s = c.sun.shadow.camera;
@@ -486,7 +598,9 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
         c.nodes.set(p.id, n);
         c.itemsRoot.add(n.group);
       }
-      n.group.position.set(p.xCm / 100, 0, -p.zCm / 100);
+      // on a venue model, items stand on their area (the stage's top, the lawn)
+      const area = c.venue ? areaFor(c.venue.fit.areas, p.area) : null;
+      n.group.position.set(p.xCm / 100, area?.y ?? 0, -p.zCm / 100);
       n.group.rotation.y = (-p.rotationDeg * Math.PI) / 180;
       n.tint = p.tint;
       applyTint(n);
@@ -506,9 +620,60 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       c.nodes.delete(id);
     }
     c.invalidate();
-  }, [placements, items, selectedId, spaceKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [placements, items, selectedId, spaceKey, venueFit]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return <div ref={mountRef} className={`h-full w-full ${className}`} />;
+  /* venue model: outline the active area, and look at it when the planner picks another one */
+  const lastArea = useRef<string | null>(null);
+  useEffect(() => {
+    const c = ctxRef.current;
+    if (!c) return;
+    if (c.areaLine) {
+      c.scene.remove(c.areaLine);
+      disposeGroup(c.areaLine);
+      c.areaLine = null;
+    }
+    const a: Area | null = venueFit && activeArea ? (venueFit.areas.find((x) => x.key === activeArea) ?? null) : null;
+    if (a) {
+      const y = a.y + 0.025;
+      const pts = [new THREE.Vector3(a.minX, y, a.minZ), new THREE.Vector3(a.maxX, y, a.minZ), new THREE.Vector3(a.maxX, y, a.maxZ), new THREE.Vector3(a.minX, y, a.maxZ)];
+      c.areaLine = new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: AREA_LINE }));
+      c.scene.add(c.areaLine);
+      if (lastArea.current !== null && lastArea.current !== activeArea) {
+        const shift = new THREE.Vector3((a.minX + a.maxX) / 2, a.y, (a.minZ + a.maxZ) / 2).sub(c.controls.target);
+        c.controls.target.add(shift);
+        c.camera.position.add(shift);
+        c.controls.update();
+      }
+    }
+    lastArea.current = activeArea;
+    c.invalidate();
+  }, [activeArea, venueFit]);
+
+  const act = (fn?: (id: string) => void) => () => selectedId && fn?.(selectedId);
+  return (
+    <div className={`relative h-full w-full ${className}`}>
+      <div ref={mountRef} className="absolute inset-0" />
+      {gizmo && (
+        <div ref={gizmoRef} style={{ visibility: "hidden" }} className="absolute left-0 top-0 flex gap-1 rounded-xl border border-line bg-canvas/90 p-1 shadow-lg backdrop-blur">
+          {props.onRotate && (
+            <button type="button" className="rounded-lg p-1.5 text-muted hover:bg-sage-tint hover:text-ink" title="Rotate 90°" aria-label="Rotate the selected item 90°" onClick={act(props.onRotate)}>
+              <RotateCw className="h-4 w-4" />
+            </button>
+          )}
+          {props.onDuplicate && (
+            <button type="button" className="rounded-lg p-1.5 text-muted hover:bg-sage-tint hover:text-ink" title="Duplicate" aria-label="Duplicate the selected item" onClick={act(props.onDuplicate)}>
+              <Copy className="h-4 w-4" />
+            </button>
+          )}
+          {props.onRemove && (
+            <button type="button" className="rounded-lg p-1.5 text-muted hover:bg-sage-tint hover:text-red-400" title="Remove" aria-label="Remove the selected item" onClick={act(props.onRemove)}>
+              <Trash2 className="h-4 w-4" />
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
 });
 
 export default ItemScene;
@@ -561,7 +726,7 @@ function buildNode(it: Item, placementId: string, invalidate: () => void, report
   owned.push(plainMat);
   group.add(stand);
 
-  const node: Node = { key: itemKey(it), group, pick, outline, outlineMat, footprint, footprintMat, warn, plainMat, tints: [], tint: null, owned, disposed: false };
+  const node: Node = { key: itemKey(it), group, pick, outline, outlineMat, footprint, footprintMat, warn, plainMat, tints: [], tint: null, height: H, owned, disposed: false };
 
   if (it.modelUrl) {
     loadModel(it.modelUrl)

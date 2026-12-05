@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { ASSET_ID_RE, assetIdFromHash, isGlb, modelAssetIds } from "./assets";
+import { ASSET_ID_RE, assetIdFromHash, isGlb, isModelRef, modelAssetIds } from "./assets";
 import { db, hasDb } from "./server/db";
 import { blobUrl, hasBlob, readLocalFile, removeFiles, saveFile } from "./server/files";
 import type { Feedback, Item, WeddingEvent } from "./types";
@@ -51,8 +51,13 @@ export function mergeResponses(a: Feedback[], b: Feedback[]): Feedback[] {
 /** What the client sees: the event without the planner's private inspiration photo, and only the items it uses. */
 function snapshotOf(event: WeddingEvent, items: Item[], feedback: Feedback[], updatedAt: number): ShareSnapshot {
   const used = new Set(event.placements.map((p) => p.itemId));
-  return { event: { ...event, referenceImage: null, feedback }, items: items.filter((i) => used.has(i.id)), feedback, updatedAt };
+  // the client page loads the venue model, so only a built-in file or an uploaded asset is kept
+  const venueModel = typeof event.space.venueModel === "string" && isModelRef(event.space.venueModel) ? event.space.venueModel : null;
+  return { event: { ...event, space: { ...event.space, venueModel }, referenceImage: null, feedback }, items: items.filter((i) => used.has(i.id)), feedback, updatedAt };
 }
+
+/** Uploaded models the page shows: the items' models and the venue model. */
+export const usedModelIds = (snap: Pick<ShareSnapshot, "event" | "items">) => modelAssetIds([...snap.items, { modelUrl: snap.event.space?.venueModel ?? null }]);
 
 const tokenHash = (t: string) => createHash("sha256").update(`protodrop-share:${t}`).digest("hex");
 const validToken = (t: string | null): t is string => !!t && TOKEN_RE.test(t);
@@ -117,7 +122,7 @@ export async function putShare(slug: string, event: WeddingEvent, items: Item[],
     const snap = snapshotOf(event, items, mergeResponses(prev?.feedback ?? [], event.feedback ?? []), now);
     mem.shares.set(slug, snap);
     mem.owners.set(slug, tokenHash(token));
-    const keep = new Set(modelAssetIds(snap.items));
+    const keep = new Set(usedModelIds(snap));
     for (const k of [...mem.models.keys()]) if (k.startsWith(`${slug}/`) && !keep.has(k.slice(slug.length + 1))) mem.models.delete(k);
     return snap;
   }
@@ -133,7 +138,7 @@ export async function putShare(slug: string, event: WeddingEvent, items: Item[],
   const extra = (await sql`SELECT slug FROM pd_shares ORDER BY updated_at DESC OFFSET ${MAX_SHARES}`) as { slug: string }[];
   for (const r of extra) await deleteShare(r.slug);
   // models the proposal no longer uses are dropped
-  const keep = new Set(modelAssetIds(stored.items));
+  const keep = new Set(usedModelIds(stored));
   const rows = (await sql`SELECT id FROM pd_share_models WHERE slug = ${slug}`) as { id: string }[];
   for (const r of rows.filter((r) => !keep.has(r.id))) {
     await sql`DELETE FROM pd_share_models WHERE slug = ${slug} AND id = ${r.id}`;
@@ -180,7 +185,7 @@ export async function addShareFeedback(slug: string, f: Omit<Feedback, "at">): P
 export async function missingModels(slug: string): Promise<string[]> {
   const snap = await getShare(slug);
   if (!snap) return [];
-  const want = modelAssetIds(snap.items);
+  const want = usedModelIds(snap);
   if (!hasDb()) return want.filter((id) => !mem.models.has(`${slug}/${id}`));
   const sql = await db();
   const have = new Set(((await sql`SELECT id FROM pd_share_models WHERE slug = ${slug}`) as { id: string }[]).map((r) => r.id));
@@ -192,7 +197,7 @@ export async function mayAddModel(slug: string, id: string, token: string | null
   const snap = ASSET_ID_RE.test(id) ? await getShare(slug) : null;
   if (!snap) return "not_found";
   if (!(await canWrite(slug, token))) return "not_owner";
-  return modelAssetIds(snap.items).includes(id) ? "ok" : "not_used";
+  return usedModelIds(snap).includes(id) ? "ok" : "not_used";
 }
 
 /** Where a client's phone gets the model: the bytes (memory, data folder) or a Blob URL to go to. */
@@ -224,7 +229,7 @@ async function record(slug: string, id: string, url: string, bytes: number) {
 export async function putModel(slug: string, id: string, data: Uint8Array): Promise<PutModelResult> {
   const snap = ASSET_ID_RE.test(id) ? await getShare(slug) : null;
   if (!snap) return "not_found";
-  if (!modelAssetIds(snap.items).includes(id)) return "not_used";
+  if (!usedModelIds(snap).includes(id)) return "not_used";
   const check = checkModelBytes(id, data);
   if (check !== "ok") return check;
   if (hasDb()) {
@@ -248,7 +253,7 @@ export async function putModel(slug: string, id: string, data: Uint8Array): Prom
 export async function confirmBlobModel(slug: string, id: string): Promise<PutModelResult> {
   const snap = ASSET_ID_RE.test(id) ? await getShare(slug) : null;
   if (!snap) return "not_found";
-  if (!modelAssetIds(snap.items).includes(id)) return "not_used";
+  if (!usedModelIds(snap).includes(id)) return "not_used";
   const url = await blobUrl(modelPath(slug, id));
   if (!url) return "not_uploaded";
   const r = await fetch(url, { cache: "no-store" }).catch(() => null);

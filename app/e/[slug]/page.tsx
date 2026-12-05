@@ -38,7 +38,17 @@ export default function ProposalPage() {
   useEffect(() => {
     let live = true;
     // models from the planner's asset library are served from the app server, next to the proposal
-    fetchShare(slug).then((s) => live && setSnap(s && { ...s, items: s.items.map((i) => (i.modelUrl ? { ...i, modelUrl: sharedModelPath(slug, i.modelUrl) } : i)) }));
+    fetchShare(slug).then(
+      (s) =>
+        live &&
+        setSnap(
+          s && {
+            ...s,
+            event: { ...s.event, space: { ...s.event.space, venueModel: s.event.space.venueModel ? sharedModelPath(slug, s.event.space.venueModel) : null } },
+            items: s.items.map((i) => (i.modelUrl ? { ...i, modelUrl: sharedModelPath(slug, i.modelUrl) } : i)),
+          },
+        ),
+    );
     return () => {
       live = false;
     };

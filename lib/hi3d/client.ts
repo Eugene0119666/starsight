@@ -6,6 +6,7 @@
  */
 
 import { shrinkImage } from "../image";
+import { MAX_REFERENCES_BASE64, type Reference } from "./core";
 
 const KEY = "protodrop:hi3d-key";
 const PENDING = "protodrop:hi3d-pending";
@@ -61,7 +62,8 @@ export const hi3d = {
   status: () => json<Hi3dStatus>("status"),
   connect: () => json<{ url: string }>("connect", { method: "POST" }),
   disconnect: () => json<{ ok: true }>("disconnect", { method: "POST" }),
-  quote: (image: string, mime: string) => json<Hi3dQuote>("quote", { method: "POST", body: { image, mime } }),
+  /** The price for a model from 1 to 4 pictures (front, back, left, right) and an optional description. Free. */
+  quote: (references: Reference[], prompt: string) => json<Hi3dQuote>("quote", { method: "POST", body: { references, prompt } }),
   generate: (quoteId: string) => json<{ taskId: string; credits: number }>("generate", { method: "POST", body: { quoteId } }),
   task: (taskId: string) => json<Hi3dTask>(`task/${encodeURIComponent(taskId)}`),
   /** The finished model: sent by the server, or (on Vercel) fetched from the Blob URL it gives. */
@@ -100,31 +102,29 @@ export function setPending(itemId: string, p: PendingModel | null) {
   localStorage.setItem(PENDING, JSON.stringify(all));
 }
 
-/* ───────── the photo Hi3D works from ───────── */
+/* ───────── the pictures Hi3D works from ───────── */
 
 const OK_TYPES = ["image/png", "image/jpeg", "image/webp"];
 
-function readAsDataUrl(b: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result));
-    r.onerror = () => reject(r.error);
-    r.readAsDataURL(b);
-  });
-}
-
 /**
- * A photo as Hi3D's upload wants it: base64 and its type. Takes a data URL, an app path or a picked file. A picked
- * file is resized to at most 2048 px, which keeps detail for Hi3D and stays under Vercel's 4.5 MB request limit.
+ * Pictures as Hi3D's upload wants them: base64 and their type. Takes data URLs, app paths or picked files. Each is
+ * made a JPEG of at most 2048 px (one picture) or 1280 px (several), and smaller again if they are still too large
+ * together for Vercel's 4.5 MB request limit.
  */
-export async function photoForHi3d(photo: string | Blob): Promise<{ image: string; mime: string }> {
-  let blob: Blob;
-  if (typeof photo === "string") {
-    const r = await fetch(photo);
-    if (!r.ok) throw new Hi3dCallError("Could not read the item's photo.", "photo");
-    blob = await r.blob();
-  } else blob = photo;
-  if (!OK_TYPES.includes(blob.type)) throw new Hi3dCallError("Hi3D takes PNG, JPG or WebP photos.", "photo");
-  const url = typeof photo === "string" ? await readAsDataUrl(blob) : await shrinkImage(blob, 2048, 0.9);
-  return { image: url.slice(url.indexOf(",") + 1), mime: url.slice(5, url.indexOf(";")) };
+export async function referencesForHi3d(pictures: (string | Blob)[]): Promise<Reference[]> {
+  const blobs = await Promise.all(
+    pictures.map(async (p) => {
+      if (typeof p !== "string") return p;
+      const r = await fetch(p);
+      if (!r.ok) throw new Hi3dCallError("Could not read one of the pictures.", "photo");
+      return r.blob();
+    }),
+  );
+  if (blobs.some((b) => !OK_TYPES.includes(b.type))) throw new Hi3dCallError("Hi3D takes PNG, JPG or WebP pictures.", "photo");
+  for (const [px, q] of [blobs.length > 1 ? [1280, 0.86] : [2048, 0.9], [960, 0.8], [720, 0.75]] as const) {
+    const urls = await Promise.all(blobs.map((b) => shrinkImage(b, px, q)));
+    const refs = urls.map((u) => ({ image: u.slice(u.indexOf(",") + 1), mime: u.slice(5, u.indexOf(";")) }));
+    if (refs.reduce((n, r) => n + r.image.length, 0) <= MAX_REFERENCES_BASE64 - 50_000) return refs;
+  }
+  throw new Hi3dCallError("The pictures are too large together. Use fewer of them.", "photo");
 }
