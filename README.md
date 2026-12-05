@@ -1,6 +1,8 @@
-# ProtoDrop
+# StarSight
 
 3D event space preview for small event planners and the vendors who rent or sell event items.
+
+Formerly ProtoDrop. The GitHub repository and the live address (protodrop.vercel.app) keep the old name for now, and so do the browser storage keys, so saved data and client links keep working.
 
 ATOX x TAMAPUSC Malaysia AI Hackathon 2026 · Team MY-68 (MMU) · Tracks: SMEs (main) and Hi3D
 
