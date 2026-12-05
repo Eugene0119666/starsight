@@ -1,11 +1,17 @@
 import { Package } from "lucide-react";
+import { builtInThumbUrl } from "@/lib/assets";
 import type { Item } from "@/lib/types";
 
-/** Vendor photo, or a colour block from the item's colours when there is no photo yet. */
-export function ItemThumb({ item, className = "h-12 w-12" }: { item: Pick<Item, "photo" | "colours" | "name">; className?: string }) {
+/** Vendor photo, else the ready-made preview of its built-in model, else a colour block from the item's colours. */
+export function ItemThumb({ item, className = "h-12 w-12" }: { item: Pick<Item, "photo" | "colours" | "name"> & { modelUrl?: string | null }; className?: string }) {
   if (item.photo) {
     // eslint-disable-next-line @next/next/no-img-element
     return <img src={item.photo} alt={item.name} className={`${className} shrink-0 rounded-lg border border-line object-cover`} />;
+  }
+  const preview = builtInThumbUrl(item.modelUrl);
+  if (preview) {
+    // eslint-disable-next-line @next/next/no-img-element
+    return <img src={preview} alt={item.name} loading="lazy" className={`${className} shrink-0 rounded-lg border border-line bg-[#f3efe7] object-contain`} />;
   }
   const [a = "#2e2c28", b = a] = item.colours;
   return (

@@ -53,6 +53,13 @@ export function assetIdOf(ref: string | null | undefined): string | null {
   return ASSET_ID_RE.test(id) ? id : null;
 }
 
+/**
+ * The ready-made preview of a built-in model (public/thumbs/<name>.webp, drawn by scripts/render-thumbs.mjs), or null
+ * for an uploaded model or none. Every file in public/models has one (tests/model-thumbs.test.ts).
+ */
+export const builtInThumbUrl = (ref: string | null | undefined): string | null =>
+  ref && MODEL_PATH_RE.test(ref) ? ref.replace(/^\/models\//, "/thumbs/").replace(/\.glb$/, ".webp") : null;
+
 /** A model reference an item may hold: a built-in file or an uploaded asset. */
 export const isModelRef = (ref: string) => MODEL_PATH_RE.test(ref) || assetIdOf(ref) !== null;
 

@@ -75,7 +75,7 @@ async function fetchBuiltIn(): Promise<Asset[]> {
   try {
     const r = await fetch("/api/models", { cache: "no-store" });
     if (!r.ok) return [];
-    const { models } = (await r.json()) as { models: { path: string; bytes: number; modifiedAt: number }[] };
+    const { models } = (await r.json()) as { models: { path: string; bytes: number; modifiedAt: number; thumb?: string | null }[] };
     return models.map((m) => ({
       id: m.path,
       kind: "model",
@@ -83,7 +83,7 @@ async function fetchBuiltIn(): Promise<Asset[]> {
       mime: "model/gltf-binary",
       bytes: m.bytes,
       createdAt: m.modifiedAt,
-      thumb: null,
+      thumb: m.thumb ?? null,
       builtIn: true,
     }));
   } catch {
