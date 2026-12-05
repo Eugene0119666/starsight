@@ -22,6 +22,9 @@ export function db(): Promise<NeonQueryFunction<false, false>> {
     await sql`CREATE TABLE IF NOT EXISTS pd_share_feedback (slug text NOT NULL, at bigint NOT NULL, name text NOT NULL, decision text NOT NULL, note text NOT NULL, PRIMARY KEY (slug, at, name, decision))`;
     await sql`CREATE TABLE IF NOT EXISTS pd_share_models (slug text NOT NULL, id text NOT NULL, url text NOT NULL, bytes integer NOT NULL, at bigint NOT NULL, PRIMARY KEY (slug, id))`;
     await sql`CREATE TABLE IF NOT EXISTS pd_kv (key text PRIMARY KEY, value text NOT NULL, updated_at bigint NOT NULL)`;
+    // the studio library (lib/server/library-store.ts): files sit in Blob, these are the lists
+    await sql`CREATE TABLE IF NOT EXISTS pd_library_assets (owner text NOT NULL, id text NOT NULL, kind text NOT NULL, name text NOT NULL, mime text NOT NULL, bytes integer NOT NULL, thumb text, url text, created_at bigint NOT NULL, PRIMARY KEY (owner, id))`;
+    await sql`CREATE TABLE IF NOT EXISTS pd_library_templates (owner text NOT NULL, id text NOT NULL, name text NOT NULL, data jsonb NOT NULL, created_at bigint NOT NULL, updated_at bigint NOT NULL, PRIMARY KEY (owner, id))`;
     return sql;
   })();
   ready.catch(() => (ready = null));

@@ -104,6 +104,16 @@ export function duplicateEvent(id: string): WeddingEvent | null {
   return copy;
 }
 
+/** A new event made elsewhere (from a template), with the items it places that this browser does not have yet. */
+export function addEvent(make: (base: WeddingEvent, items: Item[]) => { event: WeddingEvent; missingItems: Item[] }): WeddingEvent {
+  const db = read();
+  const now = Date.now();
+  const { event, missingItems } = make(baseEvent({ id: newId("e"), style: "malay", createdAt: now, updatedAt: now }), db.items);
+  const have = new Set(db.items.map((i) => i.id));
+  write({ ...db, events: [event, ...db.events], items: [...missingItems.filter((i) => !have.has(i.id)), ...db.items] });
+  return event;
+}
+
 export function deleteEvent(id: string) {
   const db = read();
   write({ ...db, events: db.events.filter((e) => e.id !== id) });

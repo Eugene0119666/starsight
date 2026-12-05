@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* ProtoDrop palette, taken from the UI mockups in the team doc */
+/* StarSight palette, taken from the UI mockups in the team doc */
 @theme {
   /* warm charcoal + bone + clay — dark theme */
   --color-canvas: #121110;   /* page */
