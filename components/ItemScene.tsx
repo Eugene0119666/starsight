@@ -59,6 +59,8 @@ export interface ItemSceneProps {
   autoRotate?: boolean;
   seating?: { guests: number; aisle: boolean; tables?: Layout };
   cameraView?: CameraView;
+  /** Extra framing room for a preview shown in a smaller panel. */
+  platformPadding?: number;
   /** Buttons over the selected item. Each one shows only when given. */
   onRotate?: (placementId: string) => void;
   onDuplicate?: (placementId: string) => void;
@@ -332,7 +334,8 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
         const area = areaFor(areas, propsRef.current.activeArea) ?? defaultPlatform(s);
         const size = Math.max(2, area.maxX - area.minX, area.maxZ - area.minZ);
         controls.target.set((area.minX + area.maxX) / 2, area.y, (area.minZ + area.maxZ) / 2);
-        camera.position.copy(controls.target).add(new THREE.Vector3(size * 0.21, size * 0.88, size * 0.38));
+        const padding = propsRef.current.platformPadding ?? 1;
+        camera.position.copy(controls.target).add(new THREE.Vector3(size * 0.21, size * 0.88, size * 0.38).multiplyScalar(padding));
       } else if (v === "eye") {
         // a guest's eyes: seated at the edge of a table, or standing a few metres in front of the items
         if (s.kind === "table") {
@@ -715,7 +718,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
   useEffect(() => {
     const c = ctxRef.current;
     if (c && (props.cameraView || props.platformView !== undefined)) c.setView(props.cameraView ?? (props.platformView ? "platform" : "front"));
-  }, [props.cameraView, props.platformView, venueFit, activeArea, spaceKey]);
+  }, [props.cameraView, props.platformView, props.platformPadding, venueFit, activeArea, spaceKey]);
 
   const seatLayout = props.seating;
   useEffect(() => {

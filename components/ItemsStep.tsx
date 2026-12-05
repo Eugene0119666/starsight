@@ -3,7 +3,7 @@
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Box, Camera, Copy, MoveDown, Plus, RotateCw, Trash2 } from "lucide-react";
+import { ArrowRight, Box, Camera, Copy, MoveDown, Plus, RotateCw, Search, Trash2 } from "lucide-react";
 import { FitBadge } from "@/components/FitBadge";
 import { ItemThumb, sizeText } from "@/components/ItemThumb";
 import { Segmented } from "@/components/Segmented";
@@ -48,6 +48,8 @@ export function ItemsStep({
   const [autoRotate, setAutoRotate] = useState(false);
   const [creating, setCreating] = useState(false);
   const [catalogueExpanded, setCatalogueExpanded] = useState(false);
+  const [catalogueQuery, setCatalogueQuery] = useState("");
+  const [templatesOnly, setTemplatesOnly] = useState(false);
   const [captureNote, setCaptureNote] = useState("");
   const [areaKey, setAreaKey] = useState<string | null>(null);
   const venue = useVenueFit(venueUrl, ev.space.widthCm);
@@ -73,7 +75,12 @@ export function ItemsStep({
     }
   };
   const byId = new Map(items.map((i) => [i.id, i]));
-  const catalogue = items.filter((item) => item.modelUrl || item.status === "approved");
+  const query = catalogueQuery.trim().toLowerCase();
+  const catalogue = items.filter((item) =>
+    (item.modelUrl || item.status === "approved") &&
+    (!templatesOnly || item.category === "Template") &&
+    (!query || `${item.name} ${item.category}`.toLowerCase().includes(query)),
+  );
   const visibleCatalogue = catalogueExpanded ? catalogue : catalogue.slice(0, CATALOGUE_PREVIEW_COUNT);
   const moreItems = catalogue.length - CATALOGUE_PREVIEW_COUNT;
   const q = itemQuote(ev, items);
@@ -154,9 +161,9 @@ export function ItemsStep({
     <section className="card p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-lg font-bold">Items and placement</h2>
+          <h2 className="text-xl font-bold">Design the layout</h2>
           <p className="mt-0.5 text-sm text-muted">
-            Vendors’ real items, checked against the space in centimetres. {spaceName}, {ev.space.heightCm} cm {ev.space.kind === "table" ? "allowed above the table" : "high"}.
+            {spaceName} · Drag items to move them. Drag an empty area to rotate the view.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -325,6 +332,17 @@ export function ItemsStep({
               setCreating(false);
             }} />
           </div>}
+          <label className="relative block">
+            <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted" />
+            <input type="search" aria-label="Search catalogue" className="field pl-9!" placeholder="Search decor or templates" value={catalogueQuery} onChange={(event) => {
+              setCatalogueQuery(event.target.value);
+              setCatalogueExpanded(false);
+            }} />
+          </label>
+          <Segmented value={templatesOnly ? "templates" : "all"} options={[{ v: "all", label: "All items" }, { v: "templates", label: "Templates" }]} onChange={(value) => {
+            setTemplatesOnly(value === "templates");
+            setCatalogueExpanded(false);
+          }} />
           <div id="catalogue-items" className="divide-y divide-line rounded-2xl border border-line">
             {visibleCatalogue.map((it) => {
               const fitRes = checkFit(it, ev.space);
@@ -344,7 +362,7 @@ export function ItemsStep({
                 </div>
               );
             })}
-            {catalogue.length === 0 && <div className="px-3 py-4 text-sm text-muted">No items to place yet.</div>}
+            {catalogue.length === 0 && <div className="px-3 py-4 text-sm text-muted">{query ? "No items match your search." : templatesOnly ? "No templates yet." : "No items to place yet."}</div>}
           </div>
           {moreItems > 0 && (
             <button type="button" aria-expanded={catalogueExpanded} aria-controls="catalogue-items" className="btn-ghost w-full justify-center" onClick={() => setCatalogueExpanded((expanded) => !expanded)}>
@@ -352,7 +370,7 @@ export function ItemsStep({
             </button>
           )}
           <Link href="/assets" className="block text-xs font-semibold text-forest hover:underline">
-            Open Assets →
+            Manage assets →
           </Link>
         </aside>
       </div>
