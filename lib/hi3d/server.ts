@@ -1,7 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import path from "node:path";
+import { hasDb } from "../server/db";
+import { blobUrl, hasBlob, readLocalFile, saveFile } from "../server/files";
+import { kvGet, kvSet, kvSweep, kvTake } from "../server/kv";
+import { shrinkGlb } from "../server/model-shrink";
 import {
   ADMIN_KEY_MIN,
   DEFAULT_MAX_CREDITS,
@@ -23,21 +24,20 @@ import {
 } from "./core";
 
 /**
- * The server side of the Hi3D connection: the sign-in (kept in a file, encrypted when HI3D_SECRET is set) and calls
- * to Hi3D's MCP tools. One planner account per app, which suits a studio running its own copy.
+ * The server side of the Hi3D connection: the sign-in (always encrypted) and calls to Hi3D's MCP
+ * tools. One planner account per app, which suits a studio running its own copy. Everything that must outlive a
+ * request is in Postgres and Blob when they are set up (Vercel), else in the .data folder (a laptop).
  *
  * Env:
  *   HI3D_ADMIN_KEY   turns Hi3D on; the planner types it once on the Assets page (16 characters or more)
- *   HI3D_SECRET      encrypts the saved sign-in (set it on a hosted copy)
- *   HI3D_DATA_DIR    where the sign-in and generated models are kept (default .data; a mounted volume when hosted)
+ *   HI3D_SECRET      optional: encrypts the saved sign-in instead of the admin key, so the key can change
  *   HI3D_MAX_CREDITS highest quote the server will confirm (default 60)
  */
 
-export const DATA_DIR = process.env.HI3D_DATA_DIR || path.join(process.cwd(), ".data");
-const STATE_FILE = path.join(DATA_DIR, "hi3d-connection.json");
-export const MODELS_DIR = path.join(DATA_DIR, "hi3d-models");
 export const MAX_CREDITS = Number(process.env.HI3D_MAX_CREDITS) > 0 ? Number(process.env.HI3D_MAX_CREDITS) : DEFAULT_MAX_CREDITS;
 export const enabled = () => (process.env.HI3D_ADMIN_KEY?.length ?? 0) >= ADMIN_KEY_MIN;
+/** On Vercel, files are not kept, so the sign-in needs the database and finished models need Blob. */
+export const missingStorage = () => (process.env.VERCEL ? [!hasDb() && "DATABASE_URL", !hasBlob() && "BLOB_READ_WRITE_TOKEN"].filter(Boolean).join(" and ") : "");
 export const allowed = (req: Request) => mayUse(process.env.HI3D_ADMIN_KEY, req.headers.get("x-hi3d-key"));
 
 /* ───────── saved state ───────── */
@@ -56,11 +56,22 @@ interface State {
 
 const EMPTY: State = { clients: [], pending: null, tokens: null, connectedAt: null };
 
-const key = () => (process.env.HI3D_SECRET ? createHash("sha256").update(process.env.HI3D_SECRET).digest() : null);
+/**
+ * The saved sign-in is always encrypted (AES-256-GCM), with HI3D_SECRET or else the admin key, so a copy of the
+ * database or the .data folder alone cannot be used to spend credits. Changing the key means connecting again.
+ */
+const key = () => {
+  const secret = process.env.HI3D_SECRET || process.env.HI3D_ADMIN_KEY;
+  return secret ? createHash("sha256").update(`protodrop-hi3d:${secret}`).digest() : null;
+};
 
+const STATE_KEY = "hi3d:connection";
+
+/** The saved state. A storage error throws (so nothing is overwritten by mistake); a value this server cannot read is empty. */
 async function load(): Promise<State> {
+  const raw = await kvGet(STATE_KEY);
+  if (!raw) return EMPTY;
   try {
-    const raw = await readFile(STATE_FILE, "utf8");
     const k = key();
     if (raw.startsWith("enc:")) {
       if (!k) return EMPTY; // encrypted with a secret this server no longer has: sign in again
@@ -76,7 +87,6 @@ async function load(): Promise<State> {
 }
 
 async function save(s: State): Promise<void> {
-  await mkdir(DATA_DIR, { recursive: true });
   const json = JSON.stringify(s);
   const k = key();
   let out = json;
@@ -86,9 +96,7 @@ async function save(s: State): Promise<void> {
     const data = Buffer.concat([c.update(json, "utf8"), c.final()]);
     out = `enc:${[iv, c.getAuthTag(), data].map((b) => b.toString("base64")).join(".")}`;
   }
-  const tmp = `${STATE_FILE}.tmp`;
-  await writeFile(tmp, out, { mode: 0o600 });
-  await rename(tmp, STATE_FILE);
+  await kvSet(STATE_KEY, out);
 }
 
 /* ───────── sign-in ───────── */
@@ -192,7 +200,9 @@ async function accessToken(): Promise<string> {
       return t.access;
     } catch (e) {
       if (e instanceof Hi3dError && e.code === "auth") {
+        // on Vercel another instance may have renewed it a moment ago, which used up the old refresh token
         const latest = await load();
+        if (latest.tokens && latest.tokens.access !== s.tokens?.access && latest.tokens.expiresAt - 60_000 > Date.now()) return latest.tokens.access;
         await save({ ...latest, tokens: null, connectedAt: null });
         throw new Hi3dError("The Hi3D sign-in has expired. Connect again.", "not_connected");
       }
@@ -282,9 +292,9 @@ export const callTool = async (name: string, args: Record<string, unknown> = {})
 
 /* ───────── making a model ───────── */
 
-/** Quotes this server handed out, so a confirm is checked against Hi3D's price and not a number the browser sends. */
-const quotes = new Map<string, { credits: number; at: number }>();
+/** Quotes this server got from Hi3D, so a confirm is checked against Hi3D's price and not a number the browser sends. */
 const QUOTE_TTL = 30 * 60_000;
+const quoteKey = (id: string) => `hi3d:quote:${id}`;
 
 /** Upload the item's photo and get Hi3D's free quote for one model. Nothing is charged here. */
 export async function quoteModel(imageBase64: string, mime: string): Promise<{ quoteId: string; credits: number; balance: number | null }> {
@@ -293,18 +303,19 @@ export async function quoteModel(imageBase64: string, mime: string): Promise<{ q
   if (typeof fileToken !== "string") throw new Hi3dError("Hi3D did not take the photo.", "bad_reply");
   const q = readQuote(await callTool("quote_generation", { file_tokens: [fileToken], ...GENERATION }));
   const now = Date.now();
-  for (const [k, v] of quotes) if (now - v.at > QUOTE_TTL) quotes.delete(k);
-  quotes.set(q.quoteId, { credits: q.credits, at: now });
+  await kvSweep("hi3d:quote:", now - QUOTE_TTL);
+  await kvSet(quoteKey(q.quoteId), JSON.stringify({ credits: q.credits, at: now }));
   const balance = await callTool("get_balance").then(readBalance, () => null);
   return { ...q, balance };
 }
 
 /** Spend the credits: start the model for a quote this server gave, if it is within the cap. Each quote runs once. */
 export async function startModel(quoteId: string): Promise<{ taskId: string; credits: number }> {
-  const q = quotes.get(quoteId);
+  // taken out before submitting, so the same quote is never submitted twice, even if Hi3D's reply is lost
+  const raw = await kvTake(quoteKey(quoteId));
+  const q = raw ? (JSON.parse(raw) as { credits: number; at: number }) : null;
   if (!q || Date.now() - q.at > QUOTE_TTL) throw new Hi3dError("That price has expired. Get a new one (it is free).", "tool");
   if (q.credits > MAX_CREDITS) throw new Hi3dError(`This model costs ${q.credits} credits, more than the ${MAX_CREDITS}-credit limit set for this app.`, "over_cap");
-  quotes.delete(quoteId); // never submit the same quote twice, even if Hi3D's reply is lost
   const out = await callTool("create_generation", { quote_id: quoteId, confirmed: true });
   const taskId = findField(out, ["task_id", "taskId"]);
   if (typeof taskId !== "string" || !TASK_ID_RE.test(taskId)) throw new Hi3dError("Hi3D started the model but sent no task id. Check your Hi3D account before trying again.", "bad_reply");
@@ -315,30 +326,29 @@ export async function taskState(taskId: string) {
   return readTask(await callTool("get_task", { task_id: taskId }));
 }
 
-const modelFile = (taskId: string) => path.join(MODELS_DIR, `${taskId}.glb`);
-const working = new Map<string, Promise<string>>();
+const modelPath = (taskId: string) => `hi3d-models/${taskId}.glb`;
+const working = new Map<string, Promise<ReadyModel>>();
+
+export type ReadyModel = { url: string } | { data: Uint8Array };
 
 /**
- * The finished model, made small enough for phones: downloaded from Hi3D once, shrunk with glTF Transform (the same
- * settings as npm run shrink-model) and kept, so asking again costs nothing. Returns the file's path.
+ * The finished model, made small enough for phones: downloaded from Hi3D once, shrunk (lib/server/model-shrink.ts)
+ * and kept, so asking again costs nothing. On Vercel it is kept in Blob and the browser gets its URL, since a
+ * function cannot send more than 4.5 MB.
  */
-export function readyModel(taskId: string): Promise<string> {
+export function readyModel(taskId: string): Promise<ReadyModel> {
   let job = working.get(taskId);
   if (!job) {
-    job = (async () => {
-      const out = modelFile(taskId);
-      if (await exists(out)) return out;
+    job = (async (): Promise<ReadyModel> => {
+      const kept = hasBlob() ? await blobUrl(modelPath(taskId)) : await readLocalFile(modelPath(taskId));
+      if (kept) return typeof kept === "string" ? { url: kept } : { data: kept };
       const links = glbLinks(await callTool("get_task_outputs", { task_id: taskId }));
       if (!links.length) throw new Hi3dError("Hi3D lists no GLB file for this model yet.", "bad_reply");
-      await mkdir(MODELS_DIR, { recursive: true });
-      const raw = path.join(MODELS_DIR, `${taskId}.raw.glb`);
-      try {
-        await download(links[0], raw);
-        await shrink(raw, out);
-      } finally {
-        await rm(raw, { force: true });
-      }
-      return out;
+      const small = await shrinkGlb(await download(links[0])).catch(() => {
+        throw new Hi3dError("Shrinking the model failed.", "tool");
+      });
+      const url = await saveFile(modelPath(taskId), small, "model/gltf-binary");
+      return url ? { url } : { data: small };
     })();
     working.set(taskId, job);
     job.finally(() => working.delete(taskId)).catch(() => {});
@@ -348,32 +358,13 @@ export function readyModel(taskId: string): Promise<string> {
 
 const MAX_DOWNLOAD = 300 * 1024 * 1024;
 
-async function download(url: string, to: string) {
+async function download(url: string): Promise<Uint8Array> {
   if (!url.startsWith("https://")) throw new Hi3dError("Hi3D's download link is not secure.", "bad_reply");
   const r = await fetch(url).catch(() => null);
-  if (!r?.ok || !r.body) throw new Hi3dError("Could not download the model from Hi3D.", "network");
+  if (!r?.ok) throw new Hi3dError("Could not download the model from Hi3D.", "network");
   if (Number(r.headers.get("content-length") ?? 0) > MAX_DOWNLOAD) throw new Hi3dError("Hi3D's model is too large to download.", "bad_reply");
-  const buf = Buffer.from(await r.arrayBuffer());
+  const buf = new Uint8Array(await r.arrayBuffer());
   if (buf.length > MAX_DOWNLOAD) throw new Hi3dError("Hi3D's model is too large to download.", "bad_reply");
-  if (buf.subarray(0, 4).toString("latin1") !== "glTF") throw new Hi3dError("Hi3D's file is not a GLB model.", "bad_reply");
-  await writeFile(to, buf);
+  if (new TextDecoder().decode(buf.subarray(0, 4)) !== "glTF") throw new Hi3dError("Hi3D's file is not a GLB model.", "bad_reply");
+  return buf;
 }
-
-/** Same settings as scripts/shrink-model.mjs: a 40 MB Hi3D model comes out at about 0.5 MB. */
-export const SHRINK_ARGS = ["--compress", "meshopt", "--texture-compress", "webp", "--texture-size", "1024", "--simplify-ratio", "0.05", "--simplify-error", "0.001"];
-
-function shrink(src: string, out: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const tmp = `${out}.tmp.glb`;
-    const p = spawn("npx", ["--yes", "@gltf-transform/cli@4.5.1", "optimize", src, tmp, ...SHRINK_ARGS], { stdio: "ignore", shell: process.platform === "win32" });
-    const timer = setTimeout(() => p.kill("SIGKILL"), 5 * 60_000);
-    p.on("error", () => reject(new Hi3dError("Could not run the model shrinker on the server.", "tool")));
-    p.on("exit", async (code) => {
-      clearTimeout(timer);
-      if (code !== 0) return reject(new Hi3dError("Shrinking the model failed.", "tool"));
-      await rename(tmp, out).then(resolve, reject);
-    });
-  });
-}
-
-const exists = (f: string) => stat(f).then(() => true, () => false);

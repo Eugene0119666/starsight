@@ -5,6 +5,8 @@
  * models still being made, kept so a reload does not lose a model that has already cost credits.
  */
 
+import { shrinkImage } from "../image";
+
 const KEY = "protodrop:hi3d-key";
 const PENDING = "protodrop:hi3d-pending";
 
@@ -62,7 +64,15 @@ export const hi3d = {
   quote: (image: string, mime: string) => json<Hi3dQuote>("quote", { method: "POST", body: { image, mime } }),
   generate: (quoteId: string) => json<{ taskId: string; credits: number }>("generate", { method: "POST", body: { quoteId } }),
   task: (taskId: string) => json<Hi3dTask>(`task/${encodeURIComponent(taskId)}`),
-  model: async (taskId: string) => (await call(`task/${encodeURIComponent(taskId)}/model`)).blob(),
+  /** The finished model: sent by the server, or (on Vercel) fetched from the Blob URL it gives. */
+  model: async (taskId: string) => {
+    const r = await call(`task/${encodeURIComponent(taskId)}/model`);
+    if (!r.headers.get("content-type")?.includes("application/json")) return r.blob();
+    const { url } = (await r.json()) as { url: string };
+    const b = await fetch(url).catch(() => null);
+    if (!b?.ok) throw new Hi3dCallError("Could not download the finished model.", "network");
+    return b.blob();
+  },
 };
 
 /* ───────── models being made, per item ───────── */
@@ -103,7 +113,10 @@ function readAsDataUrl(b: Blob): Promise<string> {
   });
 }
 
-/** A photo as Hi3D's upload wants it: base64 and its type. Takes a data URL, an app path or a picked file. */
+/**
+ * A photo as Hi3D's upload wants it: base64 and its type. Takes a data URL, an app path or a picked file. A picked
+ * file is resized to at most 2048 px, which keeps detail for Hi3D and stays under Vercel's 4.5 MB request limit.
+ */
 export async function photoForHi3d(photo: string | Blob): Promise<{ image: string; mime: string }> {
   let blob: Blob;
   if (typeof photo === "string") {
@@ -112,6 +125,6 @@ export async function photoForHi3d(photo: string | Blob): Promise<{ image: strin
     blob = await r.blob();
   } else blob = photo;
   if (!OK_TYPES.includes(blob.type)) throw new Hi3dCallError("Hi3D takes PNG, JPG or WebP photos.", "photo");
-  const url = await readAsDataUrl(blob);
-  return { image: url.slice(url.indexOf(",") + 1), mime: blob.type };
+  const url = typeof photo === "string" ? await readAsDataUrl(blob) : await shrinkImage(blob, 2048, 0.9);
+  return { image: url.slice(url.indexOf(",") + 1), mime: url.slice(5, url.indexOf(";")) };
 }

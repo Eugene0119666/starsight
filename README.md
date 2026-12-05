@@ -95,7 +95,9 @@ protodrop/
 │   ├── items.ts                        C  item rules (sizes, price, 3D model)
 │   ├── seed.ts                         C  demo data and upgrade of saved data
 │   ├── store.ts                        C  browser store (localStorage)
-│   ├── share-server.ts                 C  in-memory store for client pages
+│   ├── share-server.ts                 C  client pages: Neon when DATABASE_URL is set, else server memory
+│   ├── server/db.ts, kv.ts, files.ts      Neon tables, small saved values, files (Blob or .data)
+│   ├── server/model-shrink.ts          B  shrinks a Hi3D GLB inside the server (glTF Transform, Meshopt, WebP)
 │   ├── share-client.ts                 C  publish, sync, send responses
 │   ├── image.ts                           photo resize before saving
 │   └── styles.ts                          brand name, style presets, template concept
@@ -103,7 +105,7 @@ protodrop/
 ├── public/venues/                      B  photo crops for the venue kits
 ├── docs/hi3d-proof/                    B  input, settings, task ID and credits for every model
 ├── scripts/shrink-model.mjs            B  shrinks a Hi3D GLB for the web (glTF Transform through npx)
-├── tests/                              C/B fit, quote, messages, seed, items, share store, model size, venue kit, assets, hi3d
+├── tests/                              C/B fit, quote, messages, seed, items, share store, model size, venue kit, assets, hi3d, storage
 ├── vitest.config.mts
 └── package.json
 ```
@@ -125,10 +127,10 @@ Not built in part B yet: overlap checks between items, and splitting a fused Hi3
 | App | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4 | Used |
 | 3D | three.js, loaded only on pages with a 3D view | Used |
 | Planner data | Browser localStorage with seed data | Used. Supabase on hold |
-| Client pages | App server memory, written by the planner's browser | Used for the local demo. Cleared on restart |
+| Client pages | Neon Postgres when `DATABASE_URL` is set, else the app server's memory; their 3D models in Vercel Blob (or the `.data` folder on a laptop) | Neon used locally; Blob not tried yet |
 | 3D generation | Hi3D's official MCP called by the app server with the planner's own sign-in (personal credits), shrunk with glTF Transform (Meshopt, WebP) | Built. Not yet run for a real model from the app |
-| Tests | Vitest | 89 tests |
-| Hosting | Railway (one always-on Node server with a disk), not Vercel | Planned |
+| Tests | Vitest | 93 tests |
+| Hosting | Vercel (Hobby, free for non-commercial use) with Neon and Vercel Blob | Ready, not deployed yet |
 
 Cost: the local demo costs RM0 apart from Hi3D credits. Photos are resized to at most 900 px before saving so the browser store does not fill up.
 
@@ -166,18 +168,31 @@ Before, every model meant running Hi3D in Antigravity and copying the GLB over b
 - The server confirms only quotes it got from Hi3D itself, each once, within 30 minutes, and never above `HI3D_MAX_CREDITS` (default 60), whatever the browser sends.
 - A model already paid for is remembered in the browser, so a reload carries on following it instead of paying again.
 
-**Where things are kept:** the sign-in in `HI3D_DATA_DIR/hi3d-connection.json` (default `.data/`, ignored by git, file mode 600, AES-256-GCM encrypted when `HI3D_SECRET` is set). Finished models are shrunk on the server with the same glTF Transform settings as `npm run shrink-model` and kept in `HI3D_DATA_DIR/hi3d-models/`, so fetching one again costs nothing.
+**Where things are kept:** the sign-in in Postgres (`pd_kv`) or, without a database, in `.data/kv.json` (ignored by git, file mode 600). It is always encrypted with AES-256-GCM, using `HI3D_SECRET` or else the admin key. Finished models are shrunk inside the server (`lib/server/model-shrink.ts`, the same steps as `npm run shrink-model` and a byte-identical result: the 40.6 MB pelamin comes out at 0.47 MB in about 2 s; textures are resized first, so it peaks at about 650 MB of memory, well inside a Vercel Hobby function) and kept in Blob or `.data/files/`, so fetching one again costs nothing.
 
 **Trying it on this computer:** put `HI3D_ADMIN_KEY=<openssl rand -hex 16>` in `.env.local`, run `npm run build && npm start`, open `http://localhost:3000/assets`, type the key, press Connect Hi3D and sign in. The balance check and the price are free.
 
-**Hosting.** Vercel does not fit: its functions keep no files or memory between requests, and the sign-in, the shrunk models and the client pages all live on the server. Railway runs the app as one always-on Node server and can mount a volume:
+## Deploy on Vercel
 
-1. New project from the GitHub repo. Build `npm run build`, start `npm start` (Railway sets `PORT`).
-2. Add a volume mounted at `/data`.
-3. Variables: `HI3D_ADMIN_KEY`, `HI3D_SECRET` (both `openssl rand -hex 16`), `HI3D_DATA_DIR=/data`, and `APP_URL=https://<your app>.up.railway.app`.
-4. Open `/assets` on the live address, type the key and connect. Hi3D's sign-in sends you back to `<APP_URL>/api/hi3d/callback`.
+Vercel's functions keep no memory or files between requests, so three things move off the server when the settings below are present (without them, a laptop keeps working as before):
 
-Railway's Hobby plan is USD 5 a month and includes USD 5 of usage, which a small always-on app like this can stay within (check the usage page after a week). The first model on a fresh server takes longer because `npx` downloads glTF Transform once.
+| What | Laptop (no settings) | Vercel |
+|---|---|---|
+| Client pages and responses | Server memory | Neon Postgres (`pd_shares`, `pd_share_feedback`), tables made on first use |
+| 3D models on client links | Server memory, or `.data/files` with a database | Vercel Blob. The planner's browser uploads straight to Blob (a function takes at most 4.5 MB), then the server checks the file's hash before listing it |
+| Hi3D sign-in, quotes and finished models | `.data/` | Neon (`pd_kv`) and Blob |
+
+Steps:
+
+1. **Database.** Claim the trial Neon database in `.env.local` (it expires otherwise), or add Neon from the Vercel Marketplace. Either way the project needs `DATABASE_URL`.
+2. **Import the repo** at vercel.com/new. Framework: Next.js; the defaults are right.
+3. **Blob.** In the project's Storage tab, create a Blob store with **public** access and connect it; this sets `BLOB_READ_WRITE_TOKEN`. Public because a client's phone loads models straight from it; the addresses are long and random, and nothing else is stored there.
+4. **Variables:** `DATABASE_URL`, `HI3D_ADMIN_KEY` (`openssl rand -hex 16`), and optionally `HI3D_SECRET` and `HI3D_MAX_CREDITS`. Redeploy.
+5. Open `/assets` on the live address, type the key and press Connect Hi3D. Hi3D's sign-in sends you back to `/api/hi3d/callback` on the same address.
+
+**Cost:** RM0 on the Hobby plan, Neon's free plan and Blob's free allowance (1 GB stored, 10 GB transfer a month). The Hobby plan is for personal, non-commercial use only: a studio using the app for paid work needs Vercel Pro.
+
+**Limits on Vercel:** a request or reply can be at most 4.5 MB (photos sent to Hi3D are resized to 2048 px to fit; models go through Blob), and a function can run for at most 5 minutes (making a model ready takes seconds).
 
 ## Asset library
 
@@ -205,7 +220,7 @@ The badminton court on the floor is drawn at its real size (13.40 × 6.10 m), wh
 
 ## Known limits
 
-- Client pages live in the app server's memory: they are cleared when the server restarts and are not shared between serverless instances, so a Vercel deployment needs a real store (Supabase, on hold) first.
+- Without `DATABASE_URL`, client pages live in the app server's memory: they are cleared when the server restarts. With it they live in Neon. The Vercel Blob path has been built but not yet tried on a real Blob store.
 - Only the browser that first published a link can update or remove it. A second laptop with the same seeded event sees "Another browser already published this link" and must change the link.
 - Planner data stays in one browser. Clearing it resets to the demo data.
 - The WhatsApp link (`wa.me`) and the Bahasa Melayu and 中文 wording are not checked yet.
@@ -213,7 +228,7 @@ The badminton court on the floor is drawn at its real size (13.40 × 6.10 m), wh
 - The 3D view shows one unit of each placement, and does not check whether items overlap.
 - Only the pelamin has a Hi3D model, made from a simulated picture. Hi3D returns a whole set as one mesh, so its parts cannot be moved separately.
 - Tint recolours the whole model: shading comes from the model, colour from the tint.
-- The asset library is kept per browser. Another laptop starts with an empty library, and clearing site data empties it. Models sent with a client link live in server memory like the page itself (cleared on restart, 30 MB each, 300 MB in all).
+- The asset library is kept per browser. Another laptop starts with an empty library, and clearing site data empties it. Models sent with a client link are kept with the page: in server memory without a database (cleared on restart, 30 MB each, 300 MB in all), else in Blob or `.data/files`.
 - The village hall's sizes are estimated from the court lines in one photo, and the garden's from one photo by eye, not measured on site. The photo crops are flat: the stage and its curtains have no depth up close.
 - Hi3D from the app is built and tested up to the sign-in link and the guards, but no real model has been made from the app yet. Hi3D's reply shapes are read by field name, so a renamed field shows "came back in a shape the app does not know" instead of failing silently.
 - One Hi3D account per app copy: whoever connects pays for every model made from it.

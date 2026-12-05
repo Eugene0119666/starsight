@@ -3,7 +3,7 @@ import { fail, guarded, noStore } from "@/lib/hi3d/http";
 import { MAX_CREDITS, quoteModel } from "@/lib/hi3d/server";
 
 const MIMES = ["image/png", "image/jpeg", "image/webp"];
-const MAX_BASE64 = 12 * 1024 * 1024; // about 9 MB of image
+const MAX_BASE64 = 4_000_000; // about 3 MB of image, under Vercel's 4.5 MB request limit
 
 /** POST { image: base64, mime }: uploads the item photo to Hi3D and returns the price in credits. Free. */
 export async function POST(req: Request) {
