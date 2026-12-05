@@ -4,12 +4,13 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { Box, ChevronLeft, ChevronRight, Film, ImagePlus, Loader2, Sparkles, Wand2, X } from "lucide-react";
 import { Hi3dCallError, hi3d, pendingFor, referencesForHi3d, setPending, type Hi3dQuote } from "@/lib/hi3d/client";
-import { MAX_PROMPT, MAX_REFERENCES, REFERENCE_VIEWS, decorPrompt } from "@/lib/hi3d/core";
+import { MAX_REFERENCES, REFERENCE_VIEWS, decorPrompt } from "@/lib/hi3d/core";
+import { itemFacts, type PromptKind } from "@/lib/hi3d/prompt";
 import { addFile, renameAsset } from "@/lib/asset-store";
 import { PHOTO_MAX_BYTES, PHOTO_TYPES, shrinkImage } from "@/lib/image";
 import { modelRefOf } from "@/lib/assets";
 import { captureFrame, suggestFrames } from "@/lib/video-frames";
-import type { Item } from "@/lib/types";
+import type { Item, Space } from "@/lib/types";
 
 /** A picture Hi3D works from: the item photo, a picked photo, or a frame from a video (suggested or picked by hand). */
 interface Picture {
@@ -25,6 +26,7 @@ type View =
   | { s: "checking" }
   | { s: "unavailable"; message: string; toAssets: boolean }
   | { s: "idle" }
+  | { s: "writing" }
   | { s: "quoting" }
   | { s: "quoted"; q: Hi3dQuote }
   | { s: "starting"; q: Hi3dQuote }
@@ -33,18 +35,58 @@ type View =
   | { s: "done"; name: string }
   | { s: "failed"; message: string };
 
+/** What the model is of: an item (its model goes to vendor review) or the event's venue. */
+export interface Hi3dSubject {
+  /** Key for a model still being made, kept across reloads: the item id, or "venue:" and the event id. */
+  key: string;
+  kind: PromptKind;
+  name: string;
+  photo: string | null;
+  /** Facts for Claude: size, colours, kind. */
+  facts: string;
+  /** Sent instead of Claude's description when Claude is off or fails. */
+  template: string;
+}
+
+/** The venue of an event: Claude is told the measured size, and the template asks for the same open-backed cutaway. */
+export function venueSubject(eventId: string, name: string, sp: Space): Hi3dSubject {
+  const m = (cm: number) => +(cm / 100).toFixed(2);
+  const size = `${m(sp.widthCm)} × ${m(sp.depthCm)} m and ${m(sp.heightCm)} m high`;
+  return {
+    key: `venue:${eventId}`,
+    kind: "venue",
+    name: name.trim() || "Venue",
+    photo: null,
+    facts: `event venue measured ${size} (width × length × height)`,
+    template: `Reconstruct the visible venue, about ${size}, as a single open-backed cutaway: its floor and markings, walls, openings, roof or ceiling and fixed features such as a stage, as the pictures show them. Keep the camera-facing side open for an interior view. Preserve relative placement and empty floor; add nothing that is not visible.`,
+  };
+}
+
+export const itemSubject = (item: Item): Hi3dSubject => ({ key: item.id, kind: "item", name: item.name, photo: item.photo ?? null, facts: itemFacts(item), template: decorPrompt(item) });
+
+/** The description sent to Hi3D: Claude's, or the décor template when Claude could not write one (why says so). */
+interface Written {
+  text: string;
+  by: string | null;
+  costUsd: number | null;
+  why: string | null;
+}
+
 /**
- * "Make 3D model" on an item page: a free price from Hi3D, a confirm that shows the credits, then the model is made,
- * shrunk for phones, added to Assets and set as the item's model. The vendor then checks it as with any new model.
+ * "Make 3D model" on an item page, and "Make with Hi3D" for the venue: a free price from Hi3D, a confirm that shows the
+ * credits, then the model is made, shrunk for phones, added to Assets and set as the item's or the venue's model. An
+ * item's model then goes to the vendor's check as with any new model; a venue model is scaled to the measured width.
  *
  * Hi3D works from up to four pictures (front, back, left, right), which can be photos or frames from a short video
- * of the item, picked for sharpness and for showing different sides (from Jinyang's scene editor), and an optional
- * description that starts from a décor template.
+ * of the item, picked for sharpness and for showing different sides (from Jinyang's scene editor), and a description
+ * that Claude writes after reading the pictures (lib/hi3d/prompt). Nobody types or edits it; it is shown with the price.
+ * When Claude is off or fails, the décor template filled in from the item is sent instead.
  */
-export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRef: string) => void }) {
+export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onModel: (modelRef: string) => void }) {
+  const what = subject.kind === "venue" ? "venue" : "item";
   const [view, setView] = useState<View>({ s: "checking" });
-  const [pictures, setPictures] = useState<Picture[]>(() => (item.photo ? [{ id: pictureId(), src: item.photo, from: "photo" }] : []));
-  const [prompt, setPrompt] = useState("");
+  const [pictures, setPictures] = useState<Picture[]>(() => (subject.photo ? [{ id: pictureId(), src: subject.photo, from: "photo" }] : []));
+  const [written, setWritten] = useState<Written | null>(null);
   const [video, setVideo] = useState<string | null>(null);
   const [suggesting, setSuggesting] = useState(false);
   const [note, setNote] = useState<string | null>(null);
@@ -73,7 +115,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
       const t = await hi3d.task(taskId);
       if (!live()) return;
       if (t.state === "failed") {
-        setPending(item.id, null);
+        setPending(subject.key, null);
         return setView({ s: "failed", message: `Hi3D could not make this model${t.message ? `: ${t.message}` : "."} Check the credits in your Hi3D account.` });
       }
       if (t.state === "done") break;
@@ -83,10 +125,10 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
     }
     setView({ s: "fetching" });
     const blob = await hi3d.model(taskId);
-    const { asset } = await addFile(new File([blob], `${item.name}.glb`, { type: "model/gltf-binary" }));
-    const name = `${item.name} (Hi3D)`.slice(0, 60);
+    const { asset } = await addFile(new File([blob], `${subject.name}.glb`, { type: "model/gltf-binary" }));
+    const name = `${subject.name} (Hi3D)`.slice(0, 60);
     await renameAsset(asset.id, name);
-    setPending(item.id, null);
+    setPending(subject.key, null);
     onModelRef.current(modelRefOf(asset));
     if (!live()) return;
     setView({ s: "done", name });
@@ -94,7 +136,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
 
   useEffect(() => {
     const g = ++gen.current;
-    const p = pendingFor(item.id);
+    const p = pendingFor(subject.key);
     if (p) follow(p.taskId, p.credits).catch(problem);
     else
       hi3d
@@ -104,7 +146,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
     return () => {
       gen.current++;
     };
-  }, [item.id]);
+  }, [subject.key]);
 
   useEffect(() => () => void (video && URL.revokeObjectURL(video)), [video]);
 
@@ -155,17 +197,22 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
       return next;
     });
 
-  const fillTemplate = () => {
-    const t = decorPrompt(item);
-    setPrompt((p) => (!p.trim() || p === t ? t : `${p.trim()}\n${t}`.slice(0, MAX_PROMPT)));
-  };
-
   const getQuote = async () => {
     if (!pictures.length) return;
-    setView({ s: "quoting" });
+    setView({ s: "writing" });
     try {
       const refs = await referencesForHi3d(pictures.map((p) => p.src));
-      setView({ s: "quoted", q: await hi3d.quote(refs, prompt.trim()) });
+      let w: Written;
+      try {
+        const r = await hi3d.prompt({ kind: subject.kind, references: refs, name: subject.name, facts: subject.facts });
+        w = { text: r.prompt, by: r.model, costUsd: r.costUsd, why: null };
+      } catch (e) {
+        // the admin key and the connection are checked again by the price call, which says what is wrong
+        w = { text: subject.template, by: null, costUsd: null, why: e instanceof Error ? e.message : "Claude could not write the description." };
+      }
+      setWritten(w);
+      setView({ s: "quoting" });
+      setView({ s: "quoted", q: await hi3d.quote(refs, w.text) });
     } catch (e) {
       problem(e);
     }
@@ -175,7 +222,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
     setView({ s: "starting", q });
     try {
       const { taskId, credits } = await hi3d.generate(q.quoteId);
-      setPending(item.id, { taskId, credits, startedAt: Date.now() });
+      setPending(subject.key, { taskId, credits, startedAt: Date.now() });
       await follow(taskId, credits);
     } catch (e) {
       problem(e);
@@ -187,7 +234,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
       <h2 className="flex items-center gap-2 text-sm font-semibold">
         <Sparkles className="h-4 w-4 text-forest" /> Make 3D model with Hi3D
       </h2>
-      <p className="mt-0.5 text-xs text-muted">From up to {MAX_REFERENCES} pictures of the item. You see the price in credits before anything is spent.</p>
+      <p className="mt-0.5 text-xs text-muted">From up to {MAX_REFERENCES} pictures of the {what}. You see the price in credits before anything is spent.</p>
 
       {view.s === "checking" && <p className="mt-3 text-sm text-muted">Checking Hi3D…</p>}
 
@@ -205,12 +252,12 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
       {(view.s === "idle" || view.s === "failed") && (
         <div className="mt-3 space-y-3">
           {view.s === "failed" && <p className="text-sm text-red-400">{view.message}</p>}
-          {pendingFor(item.id) ? (
+          {pendingFor(subject.key) ? (
             <button
               type="button"
               className="btn-primary w-full justify-center"
               onClick={() => {
-                const p = pendingFor(item.id);
+                const p = pendingFor(subject.key);
                 if (p) follow(p.taskId, p.credits).catch(problem);
               }}
             >
@@ -234,7 +281,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
                         <button type="button" className="text-muted hover:text-ink disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move the ${REFERENCE_VIEWS[i]} picture earlier`}>
                           <ChevronLeft className="h-3.5 w-3.5" />
                         </button>
-                        <span title={p.from === "suggested" ? "Suggested from the video" : p.from === "frame" ? "Frame from the video" : p.from === "photo" ? "The item photo" : "Added photo"}>
+                        <span title={p.from === "suggested" ? "Suggested from the video" : p.from === "frame" ? "Frame from the video" : p.from === "photo" ? `The ${what} photo` : "Added photo"}>
                           {REFERENCE_VIEWS[i]}
                           {p.from === "suggested" ? " ✦" : ""}
                         </span>
@@ -283,7 +330,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
                   </>
                 ) : (
                   <button type="button" className="flex items-center gap-1.5 text-xs text-muted hover:text-forest" onClick={() => videoFileRef.current?.click()}>
-                    <Film className="h-3.5 w-3.5" /> Pick frames from a video of the item (walk around it, MP4)
+                    <Film className="h-3.5 w-3.5" /> Pick frames from a video of the {what} ({subject.kind === "venue" ? "turn slowly from the front" : "walk around it"}, MP4)
                   </button>
                 )}
                 <input
@@ -304,36 +351,24 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
               </div>
               {note && <p className="text-xs text-muted">{note}</p>}
 
-              <div>
-                <div className="mb-1 flex items-center justify-between text-xs">
-                  <label htmlFor="hi3d-prompt" className="font-semibold">
-                    Description for Hi3D <span className="font-normal text-muted">(optional)</span>
-                  </label>
-                  <button type="button" className="font-semibold text-forest hover:underline" onClick={fillTemplate}>
-                    Décor template
-                  </button>
-                </div>
-                <textarea
-                  id="hi3d-prompt"
-                  rows={prompt ? 4 : 2}
-                  maxLength={MAX_PROMPT}
-                  className="field text-xs"
-                  placeholder="What to make, its materials and size. The template fills this in from the item."
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                />
-              </div>
+              <p className="text-xs text-muted">Claude reads the pictures and writes the description for Hi3D. You see it with the price, before anything is spent.</p>
 
               {pictures.length ? (
                 <button type="button" className="btn-primary w-full justify-center" onClick={() => void getQuote()}>
                   Get the price (free)
                 </button>
               ) : (
-                <p className="text-sm text-muted">Add a photo of the item, or frames from a video, first.</p>
+                <p className="text-sm text-muted">Add a photo of the {what}, or frames from a video, first.</p>
               )}
             </>
           )}
         </div>
+      )}
+
+      {view.s === "writing" && (
+        <p className="mt-3 flex items-center gap-2 text-sm text-muted">
+          <Loader2 className="h-4 w-4 animate-spin" /> Claude is reading {pictures.length === 1 ? "the picture" : `${pictures.length} pictures`} and writing the description…
+        </p>
       )}
 
       {view.s === "quoting" && (
@@ -342,7 +377,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
         </p>
       )}
 
-      {(view.s === "quoted" || view.s === "starting") && <Quote q={view.q} busy={view.s === "starting"} onConfirm={() => void confirm(view.q)} onCancel={() => setView({ s: "idle" })} />}
+      {(view.s === "quoted" || view.s === "starting") && <Quote q={view.q} written={written} busy={view.s === "starting"} onConfirm={() => void confirm(view.q)} onCancel={() => setView({ s: "idle" })} />}
 
       {view.s === "making" && (
         <div className="mt-3">
@@ -364,14 +399,14 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
 
       {view.s === "done" && (
         <p className="mt-3 flex items-start gap-2 text-sm text-emerald-300">
-          <Box className="mt-0.5 h-4 w-4 shrink-0" /> Added “{view.name}” to Assets and set it as this item’s model. It is back in review for the vendor to check.
+          <Box className="mt-0.5 h-4 w-4 shrink-0" /> Added “{view.name}” to Assets and set it as this {what}’s model.{subject.kind === "item" ? " It is back in review for the vendor to check." : " It is scaled to the measured width."}
         </p>
       )}
     </section>
   );
 }
 
-function Quote({ q, busy, onConfirm, onCancel }: { q: Hi3dQuote; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
+function Quote({ q, written, busy, onConfirm, onCancel }: { q: Hi3dQuote; written: Written | null; busy: boolean; onConfirm: () => void; onCancel: () => void }) {
   const overCap = q.credits > q.maxCredits;
   const short = q.balance !== null && q.balance < q.credits;
   return (
@@ -381,6 +416,13 @@ function Quote({ q, busy, onConfirm, onCancel }: { q: Hi3dQuote; busy: boolean; 
         {q.balance !== null && <span className="text-muted"> · you have {q.balance}</span>}.
       </p>
       <p className="mt-1 text-xs text-muted">Hi3D v3.0, textured, private. Credits are not returned if you do not like the result.</p>
+      {written && (
+        <div className="mt-2 rounded-lg bg-canvas p-2 text-xs">
+          <p className="font-semibold">{written.by ? `Description Claude wrote for Hi3D (${written.by}${written.costUsd !== null ? `, about US$${written.costUsd.toFixed(3)}` : ""})` : "Description sent to Hi3D (template)"}</p>
+          <p className="mt-1 text-muted">{written.text}</p>
+          {written.why && <p className="mt-1 text-amber-300">Claude could not write it: {written.why}</p>}
+        </div>
+      )}
       {overCap && <p className="mt-2 text-xs text-red-400">Above this app’s {q.maxCredits}-credit limit, so it cannot be made from here.</p>}
       {short && !overCap && <p className="mt-2 text-xs text-red-400">Not enough credits. Top up on hi3d.ai, then get a new price.</p>}
       <div className="mt-3 flex gap-2">

@@ -61,6 +61,13 @@ export interface Hi3dQuote {
   balance: number | null;
   maxCredits: number;
 }
+/** The description Claude wrote from the pictures, and what writing it cost on the server's Anthropic key. */
+export interface Hi3dWrittenPrompt {
+  prompt: string;
+  model: string;
+  usage: { input: number; output: number };
+  costUsd: number | null;
+}
 export interface Hi3dTask {
   state: "running" | "done" | "failed";
   progress: number | null;
@@ -74,6 +81,8 @@ export const hi3d = {
   disconnect: () => json<{ ok: true }>("disconnect", { method: "POST" }),
   /** The price for a model from 1 to 4 pictures (front, back, left, right) and an optional description. Free. */
   quote: (references: Reference[], prompt: string) => json<Hi3dQuote>("quote", { method: "POST", body: { references, prompt } }),
+  /** Claude reads the pictures and writes the description sent to Hi3D with them. Free on Hi3D, a small Claude cost. */
+  prompt: (body: { kind: "venue" | "item"; references: Reference[]; name: string; facts: string }) => json<Hi3dWrittenPrompt>("prompt", { method: "POST", body }),
   generate: (quoteId: string) => json<{ taskId: string; credits: number }>("generate", { method: "POST", body: { quoteId } }),
   task: (taskId: string) => json<Hi3dTask>(`task/${encodeURIComponent(taskId)}`),
   /** The finished model: sent by the server, or (on Vercel) fetched from the Blob URL it gives. */
