@@ -8,7 +8,7 @@ import { MAX_REFERENCES, REFERENCE_VIEWS, decorPrompt } from "@/lib/hi3d/core";
 import { itemFacts, type PromptKind } from "@/lib/hi3d/prompt";
 import { addFile, renameAsset } from "@/lib/asset-store";
 import { PHOTO_MAX_BYTES, PHOTO_TYPES, shrinkImage } from "@/lib/image";
-import { modelRefOf } from "@/lib/assets";
+import { modelRefOf, type Asset } from "@/lib/assets";
 import { captureFrame, suggestFrames } from "@/lib/video-frames";
 import type { Item, Space } from "@/lib/types";
 
@@ -82,7 +82,7 @@ interface Written {
  * that Claude writes after reading the pictures (lib/hi3d/prompt). Nobody types or edits it; it is shown with the price.
  * When Claude is off or fails, the décor template filled in from the item is sent instead.
  */
-export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onModel: (modelRef: string) => void }) {
+export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onModel: (modelRef: string, asset: Asset) => void }) {
   const what = subject.kind === "venue" ? "venue" : "item";
   const [view, setView] = useState<View>({ s: "checking" });
   const [pictures, setPictures] = useState<Picture[]>(() => (subject.photo ? [{ id: pictureId(), src: subject.photo, from: "photo" }] : []));
@@ -102,7 +102,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
 
   const problem = (e: unknown) => {
     const err = e instanceof Hi3dCallError ? e : new Hi3dCallError(e instanceof Error ? e.message : "Something went wrong.", "server");
-    if (["off", "key", "not_connected"].includes(err.code)) setView({ s: "unavailable", message: err.code === "not_connected" ? "Connect Hi3D on the Assets page first." : err.message, toAssets: true });
+    if (["off", "key", "not_connected"].includes(err.code)) setView({ s: "unavailable", message: err.code === "not_connected" ? "Connect Hi3D in settings first." : err.message, toAssets: true });
     else setView({ s: "failed", message: err.message });
   };
 
@@ -129,7 +129,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
     const name = `${subject.name} (Hi3D)`.slice(0, 60);
     await renameAsset(asset.id, name);
     setPending(subject.key, null);
-    onModelRef.current(modelRefOf(asset));
+    onModelRef.current(modelRefOf(asset), { ...asset, name });
     if (!live()) return;
     setView({ s: "done", name });
   };
@@ -141,7 +141,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
     else
       hi3d
         .status()
-        .then((st) => gen.current === g && setView(st.connected ? { s: "idle" } : { s: "unavailable", message: "Connect Hi3D on the Assets page first.", toAssets: true }))
+        .then((st) => gen.current === g && setView(st.connected ? { s: "idle" } : { s: "unavailable", message: "Connect Hi3D in settings first.", toAssets: true }))
         .catch(problem);
     return () => {
       gen.current++;
@@ -242,14 +242,14 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
         <p className="mt-3 text-sm text-muted">
           {view.message}{" "}
           {view.toAssets && (
-            <Link href="/assets" className="font-semibold text-forest hover:underline">
-              Open Assets
+            <Link href="/assets/hi3d" className="font-semibold text-forest hover:underline">
+              Open Hi3D settings
             </Link>
           )}
         </p>
       )}
 
-      {(view.s === "idle" || view.s === "failed") && (
+      {(view.s === "idle" || view.s === "failed" || view.s === "unavailable") && (
         <div className="mt-3 space-y-3">
           {view.s === "failed" && <p className="text-sm text-red-400">{view.message}</p>}
           {pendingFor(subject.key) ? (
@@ -354,7 +354,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
               <p className="text-xs text-muted">Claude reads the pictures and writes the description for Hi3D. You see it with the price, before anything is spent.</p>
 
               {pictures.length ? (
-                <button type="button" className="btn-primary w-full justify-center" onClick={() => void getQuote()}>
+                <button type="button" className="btn-primary w-full justify-center" disabled={view.s === "unavailable"} onClick={() => void getQuote()}>
                   Get the price (free)
                 </button>
               ) : (
@@ -399,7 +399,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
 
       {view.s === "done" && (
         <p className="mt-3 flex items-start gap-2 text-sm text-emerald-300">
-          <Box className="mt-0.5 h-4 w-4 shrink-0" /> Added “{view.name}” to Assets and set it as this {what}’s model.{subject.kind === "item" ? " It is back in review for the vendor to check." : " It is scaled to the measured width."}
+          <Box className="mt-0.5 h-4 w-4 shrink-0" /> Added “{view.name}” to Assets and selected it as the {what}’s model.{subject.kind === "venue" ? " It is scaled to the measured width." : ""}
         </p>
       )}
     </section>

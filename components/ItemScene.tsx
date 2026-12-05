@@ -10,7 +10,9 @@ import { checkFit, clampToSpace, footprint } from "@/lib/fit";
 import { asArray, loadModel } from "@/lib/glb";
 import { modelSize, type ModelSize } from "@/lib/model-size";
 import type { Item, Placement, Space } from "@/lib/types";
-import { defaultPlatform, planSeating } from "@/lib/platform-seating";
+import { TABLE_SET_ID, seatsPerSet, tablePlacements, tableSetItem } from "@/lib/table-sets";
+import type { Layout } from "@/lib/types";
+import { defaultPlatform, planAisle } from "@/lib/platform-seating";
 import { kitOf } from "@/lib/venue-kit";
 import { partsOf } from "@/lib/venue-load";
 import { areaFor, clampToArea, fitVenue, hiddenSides, venueModelOf, type Area, type Side, type VenueFit } from "@/lib/venue-model";
@@ -55,7 +57,10 @@ export interface ItemSceneProps {
   activeArea?: string | null;
   platformView?: boolean;
   autoRotate?: boolean;
-  seating?: { guests: number; chairs: boolean; aisle: boolean };
+  seating?: { guests: number; aisle: boolean; tables?: Layout };
+  cameraView?: CameraView;
+  /** Extra framing room for a preview shown in a smaller panel. */
+  platformPadding?: number;
   /** Buttons over the selected item. Each one shows only when given. */
   onRotate?: (placementId: string) => void;
   onDuplicate?: (placementId: string) => void;
@@ -101,7 +106,33 @@ function standIn(it: Item, mat: THREE.Material): THREE.Group {
     return m;
   };
   const cat = it.category.toLowerCase();
-  if (cat === "arch" && W > D) {
+  if (it.id === TABLE_SET_ID) {
+    const shape = cat.startsWith("rectangle") ? "long" : "round";
+    const count = seatsPerSet(shape);
+    if (shape === "round") add(new THREE.CylinderGeometry(0.91, 0.91, 0.075, 32), 0, 0.76, 0);
+    else add(new THREE.BoxGeometry(3.22, 0.075, 0.95), 0, 0.76, 0);
+    for (const x of (shape === "round" ? [-0.45, 0.45] : [-1.32, 1.32])) {
+      for (const z of [-0.32, 0.32]) add(new THREE.BoxGeometry(0.07, 0.74, 0.07), x, 0.37, z);
+    }
+    const chairSeat = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.055, 0.43), mat, count);
+    const chairBack = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.47, 0.055), mat, count);
+    const legs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.045, 0.42, 0.045), mat, count * 4);
+    for (let i = 0; i < count; i++) {
+      const angle = shape === "round" ? i * Math.PI * 2 / count : i < 6 ? 0 : Math.PI;
+      const x = shape === "round" ? Math.sin(angle) * 1.17 : (i % 6 - 2.5) * 0.53;
+      const z = shape === "round" ? Math.cos(angle) * 1.17 : i < 6 ? 0.82 : -0.82;
+      const transform = new THREE.Matrix4().makeRotationY(angle).setPosition(x, 0, z);
+      const part = (dx: number, dy: number, dz: number) => transform.clone().multiply(new THREE.Matrix4().makeTranslation(dx, dy, dz));
+      chairSeat.setMatrixAt(i, part(0, 0.44, 0));
+      chairBack.setMatrixAt(i, part(0, 0.67, 0.19));
+      let legIndex = i * 4;
+      for (const lx of [-0.16, 0.16]) for (const lz of [-0.16, 0.16]) legs.setMatrixAt(legIndex++, part(lx, 0.21, lz));
+    }
+    for (const mesh of [chairSeat, chairBack, legs]) {
+      mesh.castShadow = mesh.receiveShadow = true;
+      g.add(mesh);
+    }
+  } else if (cat === "arch" && W > D) {
     const r = Math.min(D / 2, W * 0.06);
     const R = Math.max(0.05, Math.min((W - 2 * r) / 2, H - 2 * r));
     const cy = H - R - r;
@@ -210,7 +241,16 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       const c = ctxRef.current;
       if (!c) return null;
       c.renderer.render(c.scene, c.camera);
-      return c.renderer.domElement.toDataURL("image/jpeg", 0.85);
+      const source = c.renderer.domElement;
+      if (!source.width || !source.height) return null;
+      const frame = document.createElement("canvas");
+      const scale = Math.min(1, 960 / source.width, 720 / source.height);
+      frame.width = Math.max(1, Math.round(source.width * scale));
+      frame.height = Math.max(1, Math.round(source.height * scale));
+      const context = frame.getContext("2d");
+      if (!context) return null;
+      context.drawImage(source, 0, 0, frame.width, frame.height);
+      return frame.toDataURL("image/jpeg", 0.78);
     },
     view: (v) => ctxRef.current?.setView(v),
   }));
@@ -294,7 +334,8 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
         const area = areaFor(areas, propsRef.current.activeArea) ?? defaultPlatform(s);
         const size = Math.max(2, area.maxX - area.minX, area.maxZ - area.minZ);
         controls.target.set((area.minX + area.maxX) / 2, area.y, (area.minZ + area.maxZ) / 2);
-        camera.position.copy(controls.target).add(new THREE.Vector3(size * 0.21, size * 0.88, size * 0.38));
+        const padding = propsRef.current.platformPadding ?? 1;
+        camera.position.copy(controls.target).add(new THREE.Vector3(size * 0.21, size * 0.88, size * 0.38).multiplyScalar(padding));
       } else if (v === "eye") {
         // a guest's eyes: seated at the edge of a table, or standing a few metres in front of the items
         if (s.kind === "table") {
@@ -684,49 +725,39 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
 
   useEffect(() => {
     const c = ctxRef.current;
-    if (c && props.platformView !== undefined) c.setView(props.platformView ? "platform" : "front");
-  }, [props.platformView, venueFit, activeArea, spaceKey]);
+    if (c && (props.cameraView || props.platformView !== undefined)) c.setView(props.cameraView ?? (props.platformView ? "platform" : "front"));
+  }, [props.cameraView, props.platformView, props.platformPadding, venueFit, activeArea, spaceKey]);
 
-  const seats = props.seating?.chairs;
-  const guestCount = props.seating?.guests ?? 0;
-  const aisle = props.seating?.aisle ?? false;
+  const seatLayout = props.seating;
   useEffect(() => {
     const c = ctxRef.current;
     if (!c) return;
     disposeGroup(c.seatingRoot);
     c.seatingRoot.clear();
-    if (seats || aisle) {
+    if (seatLayout?.aisle || seatLayout?.tables) {
       const area = areaFor(venueFit?.areas ?? [], activeArea) ?? defaultPlatform(space);
-      const plan = planSeating(area, seats ? guestCount : 0, aisle);
-      if (aisle && plan.aisleWidth > 0 && plan.aisleLength > 0) {
-        const runner = new THREE.Mesh(new THREE.BoxGeometry(plan.aisleWidth, 0.014, plan.aisleLength), new THREE.MeshStandardMaterial({ color: "#eee7d7" }));
+      const plan = planAisle(area);
+      if (seatLayout.aisle && plan.width > 0 && plan.length > 0) {
+        const runner = new THREE.Mesh(new THREE.BoxGeometry(plan.width, 0.014, plan.length), new THREE.MeshStandardMaterial({ color: "#eee7d7" }));
         runner.position.set(plan.center, area.y + 0.01, (area.minZ + area.maxZ) / 2);
         runner.receiveShadow = true;
         c.seatingRoot.add(runner);
       }
-      if (plan.chairs.length) {
-        const material = new THREE.MeshStandardMaterial({ color: "#ded5bc", roughness: 0.8 });
-        const seat = new THREE.BoxGeometry(0.42, 0.065, 0.42).translate(0, 0.44, 0);
-        const back = new THREE.BoxGeometry(0.42, 0.46, 0.055).translate(0, 0.67, 0.19);
-        const leg = new THREE.BoxGeometry(0.045, 0.42, 0.045);
-        for (const [geometry, offsets] of [
-          [seat, [[0, 0, 0]]],
-          [back, [[0, 0, 0]]],
-          [leg, [[-0.18, 0.21, -0.18], [0.18, 0.21, -0.18], [-0.18, 0.21, 0.18], [0.18, 0.21, 0.18]]],
-        ] as [THREE.BufferGeometry, number[][]][]) {
-          const mesh = new THREE.InstancedMesh(geometry, material, plan.chairs.length * offsets.length);
-          const matrix = new THREE.Matrix4();
-          let index = 0;
-          for (const chair of plan.chairs) {
-            for (const [x, y, z] of offsets) mesh.setMatrixAt(index++, matrix.makeTranslation(chair.x + x, area.y + y, chair.z + z));
-          }
-          mesh.castShadow = mesh.receiveShadow = true;
-          c.seatingRoot.add(mesh);
+      if (seatLayout.tables) {
+        const item = tableSetItem(seatLayout.tables.tableShape);
+        const placements = tablePlacements(seatLayout.tables, seatLayout.guests, area, item);
+        const material = new THREE.MeshStandardMaterial({ color: "#e2d4bb", roughness: 0.85 });
+        for (const set of placements) {
+          const group = standIn(item, material);
+          group.position.set(set.xCm / 100, area.y, -set.zCm / 100);
+          group.rotation.y = -set.rotationDeg * Math.PI / 180;
+          c.seatingRoot.add(group);
         }
+        if (!placements.length) material.dispose();
       }
     }
     c.invalidate();
-  }, [activeArea, aisle, guestCount, seats, space, venueFit]);
+  }, [activeArea, seatLayout, space, venueFit]);
 
   const act = (fn?: (id: string) => void) => () => selectedId && fn?.(selectedId);
   return (

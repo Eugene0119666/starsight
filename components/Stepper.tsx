@@ -27,6 +27,7 @@ export function Stepper<S extends number>({
           <button
             key={title}
             disabled={locked}
+            aria-current={active ? "step" : undefined}
             onClick={() => onSelect(n)}
             className={`flex items-center gap-2 border-b-2 px-2 py-3 sm:gap-3 sm:px-4 text-left transition ${
               active ? "border-sage bg-sage-tint" : "border-transparent hover:bg-sage-tint/60"

@@ -14,6 +14,7 @@ export interface Layout {
   focal: Focal;
   aisle: boolean;
   chairs?: boolean;
+  tablePlacements?: Pick<Placement, "xCm" | "zCm" | "rotationDeg">[];
   florals: Florals;
   lighting: Lighting;
 }

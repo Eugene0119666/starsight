@@ -1,3 +1,4 @@
+import weddingProps from "./wedding-catalogue.json";
 import { defaultLines } from "./budget";
 import { makeConcept, styleOf } from "./styles";
 import type { Item, Placement, Space, SpaceKind, Step, StyleId, Theme, VenueType, WeddingEvent } from "./types";
@@ -8,7 +9,7 @@ import { FLOWER_GARDEN, VILLAGE_HALL, kitSpace } from "./venue-kit";
  * Pure functions (no window), so they can be tested.
  */
 
-export const DB_VERSION = 5;
+export const DB_VERSION = 7;
 
 export interface DB {
   version: number;
@@ -50,7 +51,22 @@ const PELAMIN_V3 = { widthCm: 360, depthCm: 260, heightCm: 270, colours: ["#efe9
 /** What the pelamin looked like before it had a model (v2), so an unchanged saved copy can be upgraded. */
 const PELAMIN_V2 = { widthCm: 360, depthCm: 150, heightCm: 260, colours: ["#1f4d3a", "#d9b26a"] };
 
-/** Two vendors, six items. Sizes in cm, prices in sen. Figures are made up for the demo. */
+/** Assembled templates and individual props with editable, estimated rental prices. */
+function weddingCatalogue(): Item[] {
+  const models = [
+    { slug: "wedding-template-welcome", name: "Template · Champagne Welcome", category: "Template", widthCm: 447, depthCm: 234, heightCm: 276, priceSen: 135000 },
+    { slug: "wedding-template-garden", name: "Template · Garden Ceremony", category: "Template", widthCm: 431, depthCm: 853, heightCm: 272, priceSen: 145000 },
+    { slug: "wedding-template-cake", name: "Template · Peach & Gold Cake Display", category: "Template", widthCm: 250, depthCm: 149, heightCm: 280, priceSen: 85000 },
+    { slug: "hi3d-bubble-balloon", name: "Bubble Balloon", category: "Decor", widthCm: 62, depthCm: 62, heightCm: 100, priceSen: 12000 },
+    { slug: "hi3d-floral-light", name: "White Floral Light", category: "Lighting", widthCm: 66, depthCm: 100, heightCm: 50, priceSen: 15000 },
+    ...weddingProps,
+  ];
+  return models.map(({ slug, ...entry }) => item({
+    ...entry, id: `it-${slug}`, modelUrl: `/models/${slug}.glb`, vendor: "Studio Bunga",
+  }));
+}
+
+/** Starter catalogue. Sizes in cm, prices in sen. */
 export function seedItems(): Item[] {
   return [
     item({ id: "it-arch", name: "Floral arch", vendor: "Melati Florist", category: "Arch", widthCm: 240, depthCm: 60, heightCm: 240, priceSen: 35000, colours: ["#f3ead7", "#d9b26a"] }),
@@ -78,6 +94,7 @@ export function seedItems(): Item[] {
       reviewedAt: null,
       createdAt: T0 - 2 * HOUR,
     }),
+    ...weddingCatalogue(),
   ];
 }
 
@@ -265,6 +282,16 @@ export function normalizeDB(raw: unknown): DB {
   if (from < 3) db = upgradeToV3(db);
   if (from < 4) db = upgradeToV4(db);
   if (from < 5) db = upgradeToV5(db);
+  if (from < 7) {
+    const catalogue = weddingCatalogue();
+    const defaults = new Map(catalogue.map((item) => [item.id, item]));
+    const ids = new Set(db.items.map((item) => item.id));
+    const savedItems = db.items.map((item) => {
+      const priced = defaults.get(item.id);
+      return priced && item.modelUrl === priced.modelUrl && item.priceSen === 0 ? { ...item, priceSen: priced.priceSen } : item;
+    });
+    db = { ...db, items: [...savedItems, ...catalogue.filter((item) => !ids.has(item.id))] };
+  }
   return db;
 }
 

@@ -8,6 +8,8 @@ import { ArrowLeft, Box, Camera, CheckCircle2, Copy, CopyPlus, ExternalLink, Mes
 import { TopBar } from "@/components/TopBar";
 import { Stepper } from "@/components/Stepper";
 import { fmtDate } from "@/components/EventCards";
+import { ClientBrief } from "@/components/ClientBrief";
+import { seatsPerSet, tableSetCount } from "@/lib/table-sets";
 import { ItemsStep } from "@/components/ItemsStep";
 import { PhotoVenueStep } from "@/components/PhotoVenueStep";
 import { SaveTemplateButton } from "@/components/Templates";
@@ -42,7 +44,9 @@ export default function EventWorkspace() {
   useEffect(() => {
     if (ev && hydrated && opened.current !== ev.id) {
       opened.current = ev.id;
-      setStep(workflowStep(ev.step));
+      const reached = workflowStep(ev.step);
+      const request = new URLSearchParams(window.location.search).get("step");
+      setStep(request === "layout" && reached >= 2 ? 2 : reached);
     }
   }, [ev, hydrated]);
 
@@ -60,13 +64,15 @@ export default function EventWorkspace() {
   const update = (patch: Partial<WeddingEvent>) => patchEvent(ev.id, patch);
   const advance = (to: 2 | 3) => {
     const savedStep = to === 2 ? 3 : 5;
-    update({ step: Math.max(ev.step, savedStep) as Step });
+    const seats = seatsPerSet(ev.layout.tableShape);
+    const guests = Math.min(Math.floor(1000 / seats), tableSetCount(ev.guests, ev.layout.tableShape)) * seats;
+    update({ step: Math.max(ev.step, savedStep) as Step, ...(to === 2 ? { guests } : {}) });
     setStep(to);
   };
 
   return (
     <>
-      <TopBar crumbs={[{ label: "Workspace", href: "/" }, { label: "Events", href: "/events" }, { label: ev.couple || "Untitled event" }]} />
+      <TopBar crumbs={[{ label: "Workspace", href: "/" }, { label: "Events", href: "/events" }, { label: ev.couple || "Untitled event" }]} badge="" />
       <main className="mx-auto max-w-6xl px-6 py-6 lg:px-10">
         <Link href="/events" className="inline-flex items-center gap-1.5 text-sm font-semibold text-forest hover:underline">
           <ArrowLeft className="h-4 w-4" /> Events
@@ -97,7 +103,12 @@ export default function EventWorkspace() {
         </div>
 
         <div className="mt-5">
-          {step === 1 && <PhotoVenueStep key={ev.id} eventId={ev.id} space={ev.space} venueName={ev.venueName} canContinue={ev.step >= 3} onBuilt={(space) => update({ space })} onContinue={() => advance(2)} />}
+          {step === 1 && (
+            <div className="space-y-5">
+              <PhotoVenueStep key={ev.id} eventId={ev.id} space={ev.space} venueName={ev.venueName} canContinue={ev.step >= 3} onBuilt={(space) => update({ space })} onContinue={() => advance(2)} />
+              <ClientBrief event={ev} update={update} />
+            </div>
+          )}
           {step === 2 && (
             <ItemsStep ev={ev} items={db.items} update={update} next={() => advance(3)} />
           )}
@@ -147,9 +158,7 @@ function BudgetStep({ ev, items, update, sync }: Omit<StepProps, "next"> & { ite
 
   return (
     <div className="space-y-5">
-      <ItemQuotePanel ev={ev} items={items} update={update} />
-
-      <Panel title="Budget & vendors" sub="Vendor items above count as Quoted. Other lines start from typical figures: replace each with the vendor’s quote." badge="Estimates until quoted">
+      <Panel title="Quote summary" sub="Includes the items in your layout, delivery and other event costs.">
         <div className="grid gap-3 sm:grid-cols-4">
           <Stat label="Total" value={rm(t.total)} />
           <Stat label="Client budget" value={rm(ev.budget)} />
@@ -171,6 +180,11 @@ function BudgetStep({ ev, items, update, sync }: Omit<StepProps, "next"> & { ite
           </div>
         </div>
 
+      </Panel>
+
+      <ItemQuotePanel ev={ev} items={items} update={update} />
+
+      <Panel title="Budget & vendors" sub="Update the estimated costs as you receive vendor quotes.">
         <div className="mt-5 overflow-x-auto rounded-2xl border border-line">
           <table className="w-full min-w-[760px] text-sm">
             <thead className="bg-sage-tint text-left text-xs text-muted">

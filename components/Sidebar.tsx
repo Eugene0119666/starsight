@@ -9,7 +9,7 @@ const nav = [
   { href: "/", label: "Overview", icon: LayoutGrid, match: (p: string) => p === "/" },
   { href: "/events", label: "Events", icon: CalendarHeart, match: (p: string) => p.startsWith("/events") },
   { href: "/assets", label: "Assets", icon: FolderOpen, match: (p: string) => p.startsWith("/assets") },
-  { href: "/budgets", label: "Budgets", icon: Wallet, match: (p: string) => p.startsWith("/budgets") },
+  { href: "/customers", label: "Customers", icon: Wallet, match: (p: string) => p.startsWith("/customers") },
 ];
 
 export function Logo() {
@@ -46,6 +46,7 @@ export function Sidebar() {
             <Link
               key={href}
               href={href}
+              aria-current={active ? "page" : undefined}
               className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm transition ${
                 active ? "border border-sage/60 bg-sage-soft font-semibold text-ink" : "border border-transparent text-ink/80 hover:bg-sage-tint"
               }`}
@@ -58,9 +59,9 @@ export function Sidebar() {
       </nav>
 
       <div className="mt-auto">
-        <Link href="/events/aisyah-daniel" className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-ink/80 hover:bg-sage-tint">
+        <Link href="/events/nurul-hakim?step=layout" className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-ink/80 hover:bg-sage-tint">
           <CircleHelp className="h-4 w-4" strokeWidth={1.8} />
-          Demo guide
+          Example venue
         </Link>
         <div className="mt-3 flex items-center gap-3 border-t border-line px-1 pt-4">
           <span className="flex h-8 w-8 items-center justify-center rounded-full bg-sage-soft text-sm font-semibold text-forest">J</span>
@@ -86,6 +87,7 @@ export function MobileNav() {
             key={href}
             href={href}
             aria-label={label}
+            aria-current={match(path) ? "page" : undefined}
             className={`rounded-lg p-2 ${match(path) ? "bg-sage-soft text-forest" : "text-muted"}`}
           >
             <Icon className="h-5 w-5" />

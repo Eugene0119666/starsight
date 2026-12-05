@@ -1,0 +1,155 @@
+[
+  {
+    "slug": "hi3d-organic-balloon-arch",
+    "name": "Organic Balloon Arch",
+    "category": "Arch",
+    "widthCm": 361,
+    "depthCm": 85,
+    "heightCm": 260,
+    "priceSen": 76000
+  },
+  {
+    "slug": "hi3d-tall-balloon-column",
+    "name": "Tall Balloon Column",
+    "category": "Decor",
+    "widthCm": 62,
+    "depthCm": 63,
+    "heightCm": 180,
+    "priceSen": 18000
+  },
+  {
+    "slug": "hi3d-balloon-garland",
+    "name": "Single-sided Balloon Garland",
+    "category": "Decor",
+    "widthCm": 104,
+    "depthCm": 98,
+    "heightCm": 180,
+    "priceSen": 42000
+  },
+  {
+    "slug": "hi3d-traditional-balloon-arch",
+    "name": "Traditional Balloon Arch",
+    "category": "Arch",
+    "widthCm": 355,
+    "depthCm": 72,
+    "heightCm": 240,
+    "priceSen": 65000
+  },
+  {
+    "slug": "hi3d-blush-ivory-florals",
+    "name": "Fuchsia & Ivory Floral Cluster",
+    "category": "Florals",
+    "widthCm": 56,
+    "depthCm": 50,
+    "heightCm": 85,
+    "priceSen": 26000
+  },
+  {
+    "slug": "hi3d-gold-display-plinths",
+    "name": "Gold Display Plinths · Set of 3",
+    "category": "Furniture",
+    "widthCm": 140,
+    "depthCm": 35,
+    "heightCm": 105,
+    "priceSen": 24000
+  },
+  {
+    "slug": "hi3d-white-sheer-backdrop",
+    "name": "White Sheer Backdrop",
+    "category": "Backdrop",
+    "widthCm": 327,
+    "depthCm": 144,
+    "heightCm": 250,
+    "priceSen": 35000
+  },
+  {
+    "slug": "hi3d-wooden-welcome-easel",
+    "name": "Wooden Welcome Easel",
+    "category": "Signage",
+    "widthCm": 55,
+    "depthCm": 60,
+    "heightCm": 150,
+    "priceSen": 7000
+  },
+  {
+    "slug": "hi3d-gold-butterfly-light",
+    "name": "Gold Butterfly Aisle Light",
+    "category": "Lighting",
+    "widthCm": 20,
+    "depthCm": 22,
+    "heightCm": 65,
+    "priceSen": 7000
+  },
+  {
+    "slug": "hi3d-dandelion-lights",
+    "name": "Dandelion Light Set",
+    "category": "Lighting",
+    "widthCm": 95,
+    "depthCm": 47,
+    "heightCm": 90,
+    "priceSen": 16000
+  },
+  {
+    "slug": "hi3d-diamond-aisle-light",
+    "name": "Diamond Aisle Light",
+    "category": "Lighting",
+    "widthCm": 27,
+    "depthCm": 21,
+    "heightCm": 85,
+    "priceSen": 9000
+  },
+  {
+    "slug": "hi3d-crystal-floor-light",
+    "name": "Crystal Floor Light",
+    "category": "Lighting",
+    "widthCm": 52,
+    "depthCm": 40,
+    "heightCm": 120,
+    "priceSen": 18000
+  },
+  {
+    "slug": "hi3d-white-tiffany-chair",
+    "name": "White Tiffany Chair",
+    "category": "Furniture",
+    "widthCm": 41,
+    "depthCm": 46,
+    "heightCm": 93,
+    "priceSen": 2500
+  },
+  {
+    "slug": "hi3d-rattan-chair-tea-table",
+    "name": "Rattan Chair & Tea Table",
+    "category": "Furniture",
+    "widthCm": 94,
+    "depthCm": 96,
+    "heightCm": 90,
+    "priceSen": 20000
+  },
+  {
+    "slug": "hi3d-round-banquet-table",
+    "name": "Round Banquet Table",
+    "category": "Furniture",
+    "widthCm": 207,
+    "depthCm": 207,
+    "heightCm": 76,
+    "priceSen": 5500
+  },
+  {
+    "slug": "hi3d-two-tier-wedding-cake",
+    "name": "Two-tier Wedding Cake Display",
+    "category": "Decor",
+    "widthCm": 69,
+    "depthCm": 69,
+    "heightCm": 65,
+    "priceSen": 22000
+  },
+  {
+    "slug": "hi3d-gold-candelabra",
+    "name": "Gold Candelabra",
+    "category": "Lighting",
+    "widthCm": 17,
+    "depthCm": 17,
+    "heightCm": 76,
+    "priceSen": 10000
+  }
+]

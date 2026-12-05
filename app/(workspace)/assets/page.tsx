@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Box } from "lucide-react";
 import { TopBar } from "@/components/TopBar";
@@ -9,7 +10,7 @@ import { ItemThumb } from "@/components/ItemThumb";
 import { LibraryStatus } from "@/components/LibraryStatus";
 import { findModel, modelObjectUrl, useAssets } from "@/lib/asset-store";
 import { assetIdOf, modelRefOf, type Asset } from "@/lib/assets";
-import { useDB } from "@/lib/store";
+import { createEvent, useDB } from "@/lib/store";
 import { fmtSen } from "@/lib/quote";
 import { SAMPLE_HALL, venueModelOf } from "@/lib/venue-model";
 
@@ -17,6 +18,8 @@ type Category = "item" | "venue";
 
 export default function AssetsPage() {
   const library = useAssets();
+  const router = useRouter();
+  const [opening, setOpening] = useState(false);
   const { items, events } = useDB();
   const [category, setCategory] = useState<Category>("item");
   useEffect(() => {
@@ -43,6 +46,30 @@ export default function AssetsPage() {
       link.click();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not download this GLB.");
+    }
+  }
+
+  async function eventFromVenue(asset: Asset) {
+    if (opening) return;
+    setOpening(true);
+    setError("");
+    try {
+      const ref = modelRefOf(asset);
+      const { loadVenueFit, partsOf } = await import("@/lib/venue-load");
+      const { loadModel } = await import("@/lib/glb");
+      const { scene, box } = await loadModel(ref);
+      if (!partsOf(scene).length) throw new Error("This venue has no geometry.");
+      const widthCm = Math.round((box.max.x - box.min.x) * 100);
+      const width = asset.builtIn && ref === SAMPLE_HALL.url ? SAMPLE_HALL.space.widthCm : Math.max(1, widthCm);
+      const fit = await loadVenueFit(ref, width);
+      const event = createEvent({ venueName: asset.name, space: {
+        kind: "room", widthCm: width, depthCm: fit.size.lengthCm, heightCm: fit.size.heightCm, venueModel: ref, kit: null,
+      } });
+      router.push(`/events/${event.id}`);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not create an event from this venue.");
+    } finally {
+      setOpening(false);
     }
   }
 
@@ -88,7 +115,12 @@ export default function AssetsPage() {
                       </Link>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 tabular-nums">{fmtSen(item.priceSen)}</td>
-                    <td className="whitespace-nowrap px-4 py-3">{modelCell(item.modelUrl, item.name, edit)}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap gap-x-3 gap-y-1">
+                        {modelCell(item.modelUrl, item.name, edit)}
+                        <Link href={`${edit}?references=1`} className="text-sm text-forest hover:underline">References</Link>
+                      </div>
+                    </td>
                   </tr>
                 );
               })}
@@ -98,7 +130,10 @@ export default function AssetsPage() {
                     {category === "item" ? (
                       <Link href={modelHref(asset)} className="flex items-center gap-3 font-semibold hover:underline"><AssetThumb asset={asset} className="h-10 w-10 shrink-0" />{asset.name}</Link>
                     ) : (
-                      <div className="flex items-center gap-3 font-semibold"><AssetThumb asset={asset} className="h-10 w-10 shrink-0" />{asset.name}</div>
+                      <div className="flex flex-wrap items-center gap-3 font-semibold">
+                        <AssetThumb asset={asset} className="h-10 w-10 shrink-0" />{asset.name}
+                        <button type="button" disabled={opening} className="btn-ghost text-xs" onClick={() => void eventFromVenue(asset)}>Create event</button>
+                      </div>
                     )}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3">
