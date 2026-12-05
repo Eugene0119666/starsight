@@ -25,7 +25,7 @@ describe("normalizeDB", () => {
     expect(a.space).toEqual(defaultSpace("room", "Garden"));
     expect(a.share).toEqual({ slug: "a-b", published: true, showBudget: false, publishedAt: null });
     expect(a.themes.length).toBeGreaterThan(0);
-    expect(db.items.length).toBe(6);
+    expect(db.items).toEqual(seedItems());
   });
 
   it("keeps current-version data as it is", () => {
@@ -33,6 +33,18 @@ describe("normalizeDB", () => {
     const again = normalizeDB(JSON.parse(JSON.stringify(seed)));
     expect(again.events.map((e) => [e.id, e.step, e.placements.length])).toEqual(seed.events.map((e) => [e.id, e.step, e.placements.length]));
     expect(again.items).toEqual(seed.items);
+  });
+
+  it("adds the wedding catalogue to saved data without replacing existing entries", () => {
+    const starter = seedItems();
+    const custom = { ...starter[0], id: "it-my-prop", priceSen: 12300 };
+    const saved = { ...seedDB(), version: 5, items: [custom] };
+    const upgraded = normalizeDB(saved);
+    expect(upgraded.items[0]).toEqual(custom);
+    expect(upgraded.items.filter((item) => item.category === "Template")).toHaveLength(3);
+    expect(upgraded.items.filter((item) => item.modelUrl?.startsWith("/models/hi3d-"))).toHaveLength(19);
+    expect(upgraded.items.every((item) => item.priceSen > 0)).toBe(true);
+    expect(normalizeDB(upgraded).items).toEqual(upgraded.items);
   });
 
   it("drops entries without an id", () => {

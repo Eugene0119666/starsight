@@ -1,140 +1,96 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
-import { useState } from "react";
 import dynamic from "next/dynamic";
-import { ArrowRight, ArrowUpRight, Box, ClipboardList, Package, Palette, Send, Wallet } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Box, Camera, ReceiptText } from "lucide-react";
 import { TopBar } from "@/components/TopBar";
-import { EventCard, NewEventButton, NewEventCard } from "@/components/EventCards";
+import { EventCard, NewEventButton } from "@/components/EventCards";
+import { HALL_EVENT_ID } from "@/lib/seed";
 import { useDB } from "@/lib/store";
-import { dashboard } from "@/lib/metrics";
-import { styleOf } from "@/lib/styles";
-import { QUICK_PALETTES, type Palette as Colors } from "@/components/PaletteEditor";
+import { SAMPLE_HALL } from "@/lib/venue-model";
+import type { Space } from "@/lib/types";
 
-const VenueScene = dynamic(() => import("@/components/VenueScene"), { ssr: false });
+const ItemScene = dynamic(() => import("@/components/ItemScene"), {
+  ssr: false,
+  loading: () => <div className="grid h-full place-items-center text-sm text-muted">Loading the example venue…</div>,
+});
+const hall: Space = { kind: "room", ...SAMPLE_HALL.space, venueModel: SAMPLE_HALL.url };
 
 const steps = [
-  { icon: ClipboardList, title: "Brief & space", sub: "Guests, venue, sizes in cm" },
-  { icon: Palette, title: "Concept", sub: "Style, colour themes" },
-  { icon: Package, title: "Items", sub: "Vendors’ items, fit check" },
-  { icon: Box, title: "Layout", sub: "See the venue in 3D" },
-  { icon: Wallet, title: "Quote & share", sub: "Quote, link, client sign-off" },
+  { icon: Camera, title: "Build the venue", description: "Upload one front photo and enter the room dimensions." },
+  { icon: Box, title: "Arrange the layout", description: "Add decor, move table sets, and capture views in 3D." },
+  { icon: ReceiptText, title: "Prepare a quote", description: "See the cost of the items and update the event budget." },
 ];
 
-const demo = styleOf("malay");
-
 export default function OverviewPage() {
-  const db = useDB();
-  const [palette, setPalette] = useState<Colors>([...demo.palette]);
-  const recent = [...db.events].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 2);
-  const d = dashboard(db.events, db.items);
-  const stats = [
-    { label: "Client links sent", value: String(d.linksSent) },
-    { label: "Approved by client", value: String(d.approved) },
-    { label: "Changes requested", value: String(d.changesRequested) },
-    { label: "Median time to send a link", value: d.medianMinutesToLink === null ? "—" : `${d.medianMinutesToLink} min` },
-    { label: "Placed items that do not fit", value: String(d.placementsNotFitting), bad: d.placementsNotFitting > 0 },
-  ];
+  const { events, items } = useDB();
+  const recent = [...events].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3);
+  const example = events.find((event) => event.id === HALL_EVENT_ID);
+  const exampleItems = items.filter((item) => example?.placements.some((placement) => placement.itemId === item.id));
 
   return (
     <>
-      <TopBar crumbs={[{ label: "Workspace", href: "/" }, { label: "Overview" }]} />
-      <main className="mx-auto max-w-6xl px-6 py-8 lg:px-10">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight">Studio overview</h1>
-            <p className="mt-1 text-muted">Turn a couple’s brief into a venue they can see, a budget they can trust.</p>
-          </div>
-          <NewEventButton />
-        </div>
-
-        <section className="mt-7 grid overflow-hidden rounded-3xl border border-line bg-hero md:grid-cols-[1fr_1.1fr]">
-          <div className="flex flex-col justify-center gap-5 p-8 lg:p-10">
-            <div className="text-[11px] font-semibold tracking-[0.18em] text-forest">FEATURED EVENT</div>
-            <h2 className="font-serif text-5xl leading-[1.02] tracking-tight lg:text-6xl">
-              See the wedding
-              <br />
-              before it’s built.
-            </h2>
-            <p className="max-w-sm text-sm leading-relaxed text-muted">
-              Aisyah & Daniel: a traditional Malay nikah for 400 guests in a community dewan. Drag to look around the pelamin, aisle and
-              tables.
+      <TopBar crumbs={[{ label: "Workspace", href: "/" }, { label: "Overview" }]} badge="" />
+      <main className="mx-auto max-w-7xl px-5 py-7 sm:px-8 lg:px-10">
+        <section className="grid overflow-hidden rounded-3xl border border-line bg-card lg:grid-cols-[0.85fr_1.15fr]">
+          <div className="flex flex-col justify-center px-6 py-9 sm:px-10 sm:py-12">
+            <h1 className="max-w-xl font-serif text-[clamp(2.65rem,5vw,4.65rem)] leading-[.99] tracking-tight">
+              Plan your wedding<br className="hidden sm:block" /> venue in 3D
+            </h1>
+            <p className="mt-5 max-w-md text-sm leading-relaxed text-muted sm:text-base">
+              Start with a venue photo. Arrange tables and decor in a 3D room, then turn your layout into a quote.
             </p>
-            <Link href="/events/aisyah-daniel" className="inline-flex w-fit items-center gap-2 rounded-xl bg-ink px-4 py-2.5 text-sm font-semibold text-canvas hover:bg-white">
-              Open event <ArrowUpRight className="h-4 w-4" />
-            </Link>
-          </div>
-          <div className="relative min-h-[320px] border-t border-line md:border-l md:border-t-0">
-            <VenueScene
-              venueType="Dewan"
-              guests={240}
-              palette={palette}
-              layout={{ tableShape: "round", focal: "pelamin", aisle: true, florals: "lush", lighting: "warm" }}
-            />
-            <div className="absolute inset-x-4 bottom-4 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex gap-1.5 rounded-full bg-canvas/75 p-1.5 backdrop-blur">
-                {QUICK_PALETTES.slice(0, 6).map((q) => {
-                  const on = q.palette.every((c, i) => c === palette[i]);
-                  return (
-                    <button
-                      key={q.label}
-                      title={q.label}
-                      aria-label={`Try ${q.label} colours`}
-                      onClick={() => setPalette([...q.palette] as Colors)}
-                      className={`flex overflow-hidden rounded-full border-2 transition hover:scale-110 ${on ? "border-ink" : "border-transparent"}`}
-                    >
-                      {q.palette.map((c, i) => (
-                        <span key={i} className="h-5 w-2" style={{ background: c }} />
-                      ))}
-                    </button>
-                  );
-                })}
-              </div>
-              <span className="pointer-events-none rounded-full bg-canvas/75 px-3 py-1.5 text-[11px] text-ink/80 backdrop-blur">Try a palette · drag to look around</span>
+            <div className="mt-7 flex flex-wrap items-center gap-3">
+              <NewEventButton label="Start from a photo" />
+              {example && <Link href={`/events/${HALL_EVENT_ID}?step=layout`} className="btn-ghost">Try the example <ArrowUpRight className="h-4 w-4" /></Link>}
             </div>
+          </div>
+          <div className="relative min-h-[290px] overflow-hidden border-t border-line bg-[#22211d] sm:min-h-[350px] lg:min-h-[440px] lg:border-l lg:border-t-0">
+            <div className="absolute inset-0">
+              <ItemScene
+                space={hall}
+                placements={example?.placements ?? []}
+                items={exampleItems}
+                cameraView="platform"
+                platformView
+                platformPadding={1.65}
+                seating={example ? { guests: 40, aisle: true, tables: { ...example.layout, tableShape: "round", tablePlacements: undefined } } : undefined}
+              />
+            </div>
+            <div className="pointer-events-none absolute right-3 top-3 rounded-lg bg-canvas/85 px-2.5 py-1.5 text-xs text-ink backdrop-blur">Drag to rotate</div>
+            <figure className="pointer-events-none absolute bottom-3 left-3 w-[112px] overflow-hidden rounded-xl border border-white/20 bg-panel shadow-xl sm:w-[145px]">
+              <Image src="/venues/village-hall/stage-end.jpg" alt="Photograph of the example hall stage" width={1024} height={442} className="aspect-[2/1] w-full object-cover" priority unoptimized />
+              <figcaption className="flex items-center justify-between px-2 py-1.5 text-[10px] text-ink"><span>Venue photo</span><ArrowDownRight className="h-3 w-3 text-forest" /></figcaption>
+            </figure>
           </div>
         </section>
 
-        <h3 className="mt-9 text-lg font-bold">From brief to sign-off</h3>
-        <div className="card mt-3 grid grid-cols-2 gap-4 p-4 md:grid-cols-5">
-          {steps.map(({ icon: Icon, title, sub }) => (
-            <div key={title} className="flex items-center gap-3">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sage-tint text-forest">
-                <Icon className="h-5 w-5" strokeWidth={1.7} />
-              </span>
-              <div className="leading-tight">
-                <div className="text-sm font-semibold">{title}</div>
-                <div className="text-xs text-muted">{sub}</div>
+        <ol aria-label="Event workflow" className="mt-5 grid gap-3 md:grid-cols-3">
+          {steps.map(({ icon: Icon, title, description }) => (
+            <li key={title} className="flex items-start gap-3 rounded-2xl border border-line bg-panel p-4">
+              <Icon aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-forest" />
+              <div>
+                <h2 className="text-sm font-semibold">{title}</h2>
+                <p className="mt-1 text-xs leading-relaxed text-muted">{description}</p>
               </div>
-            </div>
+            </li>
           ))}
-        </div>
+        </ol>
 
-        <h3 className="mt-9 text-lg font-bold">Studio numbers</h3>
-        <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-          {stats.map((s) => (
-            <div key={s.label} className="card p-4">
-              <div className="text-xs text-muted">{s.label}</div>
-              <div className={`mt-1 text-2xl font-bold tabular-nums ${s.bad ? "text-red-300" : ""}`}>{s.value}</div>
-            </div>
-          ))}
-        </div>
+        <section className="mt-9">
+          <div className="mb-3 flex items-center justify-between gap-4">
+            <h2 className="text-lg font-bold">Recent events</h2>
+            <Link href="/events" className="flex items-center gap-1 text-sm font-semibold text-forest hover:underline">
+              All events <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+          {recent.length ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{recent.map((event) => <EventCard key={event.id} e={event} />)}</div>
+            : <p className="rounded-2xl border border-line p-4 text-sm text-muted">New events will appear here.</p>}
+        </section>
 
-        <div className="mt-9 flex items-center justify-between">
-          <h3 className="text-lg font-bold">Recent events</h3>
-          <Link href="/events" className="flex items-center gap-1 text-sm font-semibold text-forest hover:underline">
-            All events <ArrowRight className="h-4 w-4" />
-          </Link>
-        </div>
-        <div className="mt-3 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {recent.map((e) => (
-            <EventCard key={e.id} e={e} />
-          ))}
-          <NewEventCard />
-        </div>
-
-        <p className="mt-10 flex items-center gap-2 text-xs text-muted">
-          <Send className="h-3.5 w-3.5" /> Private synced workspace: your draft events, items, and uploaded assets stay private to your account across devices until you publish a client link.
+        <p className="mt-10 text-xs text-muted">
+          Private synced workspace: your draft events, items and uploaded assets stay private to your account across devices until you publish a client link.
         </p>
       </main>
     </>

@@ -15,7 +15,7 @@ export default function EventsPage() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-3xl font-bold tracking-tight">Events</h1>
-            <p className="mt-1 text-muted">Upcoming weddings, soonest first.</p>
+            <p className="mt-1 text-muted">Create a venue from photos or reopen an event to finish the layout and quote.</p>
           </div>
           <NewEventButton />
         </div>

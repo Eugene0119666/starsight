@@ -81,7 +81,8 @@ export default function ProposalPage() {
   const placed = itemLines(ev.placements, items);
   const byId = new Map(items.map((i) => [i.id, i]));
   const shots = ev.shots;
-  const hasItems = ev.placements.some((p) => byId.has(p.itemId));
+  const hasItems = Boolean(ev.space.venueModel) || ev.placements.some((p) => byId.has(p.itemId));
+  // with no captured views, open on the vendors' items in the space (to scale) when there are any
   const current = view === "3d" || view === "items" ? view : shots.length === 0 ? (hasItems ? "items" : "3d") : view;
 
   const same = (a: Theme["palette"], b: Theme["palette"]) => a.every((c, i) => c.toLowerCase() === b[i]?.toLowerCase());
@@ -136,7 +137,7 @@ export default function ProposalPage() {
       <section className="mt-6">
         <div className="relative h-[300px] overflow-hidden rounded-3xl border border-line sm:h-[440px]">
           {current === "items" ? (
-            <ItemScene space={ev.space} placements={ev.placements} items={items} seating={{ guests: ev.guests, chairs: ev.layout.chairs ?? ev.space.kind === "room", aisle: ev.layout.aisle }} />
+            <ItemScene space={ev.space} placements={ev.placements} items={items} seating={{ guests: ev.guests, aisle: ev.layout.aisle, tables: ev.layout }} />
           ) : current === "3d" ? (
             <VenueScene venueType={ev.venueType} guests={ev.guests} palette={theme.palette} layout={ev.layout} />
           ) : (

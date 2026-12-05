@@ -9,7 +9,7 @@ import { MAX_REFERENCES, REFERENCE_VIEWS, decorPrompt } from "@/lib/hi3d/core";
 import { itemFacts, type PromptKind } from "@/lib/hi3d/prompt";
 import { addFile, renameAsset } from "@/lib/asset-store";
 import { PHOTO_MAX_BYTES, PHOTO_TYPES, shrinkImage } from "@/lib/image";
-import { modelRefOf } from "@/lib/assets";
+import { modelRefOf, type Asset } from "@/lib/assets";
 import { captureFrame, suggestFrames } from "@/lib/video-frames";
 import type { CreditSummary } from "@/lib/auth/types";
 import type { Item, Space } from "@/lib/types";
@@ -83,7 +83,7 @@ interface Written {
  * - Requires explicit user confirmation before atomically reserving internal credits and submitting once.
  * - Resumes active jobs from the server (`/api/hi3d/jobs`) across reloads and devices.
  */
-export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onModel: (modelRef: string) => void }) {
+export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onModel: (modelRef: string, asset: Asset) => void }) {
   const what = subject.kind === "venue" ? "venue" : "item";
   const { user, credits: authCredits, refreshCredits } = useAuth();
   const [view, setView] = useState<View>({ s: "checking" });
@@ -150,7 +150,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
     const { asset } = await addFile(new File([blob], `${subject.name}.glb`, { type: "model/gltf-binary" }));
     const name = `${subject.name} (Hi3D)`.slice(0, 60);
     await renameAsset(asset.id, name);
-    onModelRef.current(modelRefOf(asset));
+    onModelRef.current(modelRefOf(asset), { ...asset, name });
     void refreshCredits();
     if (!live()) return;
     setView({ s: "done", name });
@@ -321,7 +321,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
         </div>
       )}
 
-      {(view.s === "idle" || view.s === "failed") && (
+      {(view.s === "idle" || view.s === "failed" || view.s === "unavailable") && (
         <div className="mt-3 space-y-3">
           {view.s === "failed" && <p className="text-sm text-red-400">{view.message}</p>}
           <div>
@@ -425,7 +425,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
           <p className="text-xs text-muted">Claude reads the pictures and writes the description for Hi3D. You see it with the price, before anything is reserved.</p>
 
           {pictures.length ? (
-            <button type="button" className="btn-primary w-full justify-center" onClick={() => void getQuote()}>
+            <button type="button" className="btn-primary w-full justify-center" disabled={view.s === "unavailable"} onClick={() => void getQuote()}>
               Get live price (free)
             </button>
           ) : (
@@ -472,7 +472,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
 
       {view.s === "done" && (
         <p className="mt-3 flex items-start gap-2 text-sm text-emerald-300">
-          <Box className="mt-0.5 h-4 w-4 shrink-0" /> Added “{view.name}” to your private Assets and set it as this {what}’s model.{subject.kind === "item" ? " It is back in review for the vendor to check." : " It is scaled to the measured width."}
+          <Box className="mt-0.5 h-4 w-4 shrink-0" /> Added “{view.name}” to your private Assets and selected it as the {what}’s model.{subject.kind === "venue" ? " It is scaled to the measured width." : ""}
         </p>
       )}
     </section>

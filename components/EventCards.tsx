@@ -12,11 +12,11 @@ export function useNewEvent() {
   return () => router.push(`/events/${createEvent().id}`);
 }
 
-export function NewEventButton() {
+export function NewEventButton({ label = "New event" }: { label?: string }) {
   const go = useNewEvent();
   return (
     <button onClick={go} className="btn-primary px-5 py-3">
-      <Plus className="h-4 w-4" /> New event
+      <Plus className="h-4 w-4" /> {label}
     </button>
   );
 }

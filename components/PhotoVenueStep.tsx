@@ -2,6 +2,8 @@
 
 import dynamic from "next/dynamic";
 import { useState } from "react";
+import { Check, ChevronDown } from "lucide-react";
+import { Hi3dMakeModel, venueSubject } from "@/components/Hi3dMakeModel";
 import { Segmented } from "@/components/Segmented";
 import { SceneFromPhotos, type VisionMode } from "@/components/SceneFromPhotos";
 import type { Space } from "@/lib/types";
@@ -28,7 +30,8 @@ const MODES: { v: VisionMode; label: string }[] = [
  * "Detailed pieces" Claude picks the venue's coded pieces and colours and the kit's code draws them
  * (lib/vision-pieces); "Simple shapes" builds the venue from boxes, cylinders and spheres as a GLB. Either way the
  * planner can change it in words ("Change it") or read the photos again. Replaces the first version, which laid the
- * photos flat on the walls.
+ * photos flat on the walls. "Generate with Hi3D" (from Jinyang's version) makes the venue as one Hi3D model instead;
+ * Claude writes the description Hi3D gets, at the measured size.
  */
 export function PhotoVenueStep({ eventId, space, venueName, canContinue, onBuilt, onContinue }: {
   eventId: string;
@@ -63,8 +66,13 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, onBuilt
 
   return (
     <section className="card p-5 sm:p-6">
-      <h2 className="text-lg font-bold">Upload images to 3D</h2>
-      <p className="mt-1 text-sm text-muted">Front photo and dimensions are required. Claude vision reads the photos and the venue is drawn at your sizes.</p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-bold">Build your 3D venue</h2>
+          <p className="mt-1 text-sm text-muted">Front photo and dimensions are required. Claude vision reads the photos and the venue is drawn at your sizes.</p>
+        </div>
+        {built && <span className="inline-flex items-center gap-1.5 rounded-lg bg-sage-tint px-2.5 py-1.5 text-xs font-semibold text-forest"><Check className="h-3.5 w-3.5" /> Venue ready</span>}
+      </div>
       <div className="mt-4 grid grid-cols-3 gap-3">
         {dimensions.map(({ key, label, min }) => (
           <label className="block min-w-0" key={key}>
@@ -96,6 +104,21 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, onBuilt
         </div>
       )}
       {kit && <p className="mt-2 text-xs text-muted">{kit.about} {kit.sizeNote}</p>}
+      <details className="group mt-5 border-t border-line pt-4">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold text-ink">
+          Generate with Hi3D instead <ChevronDown className="h-4 w-4 text-muted transition group-open:rotate-180" />
+        </summary>
+        <div className="mt-3">
+          {complete ? (
+            <Hi3dMakeModel
+              subject={venueSubject(eventId, venueName, typed)}
+              onModel={(ref) => onBuilt({ kind: "room", ...cm(sizes), kit: null, pieces: null, venueModel: ref })}
+            />
+          ) : (
+            <p className="text-sm text-muted">Enter the length, width and height first.</p>
+          )}
+        </div>
+      </details>
       {(built || canContinue) && <button type="button" className="btn-primary mt-4" onClick={onContinue}>Continue to layout</button>}
     </section>
   );
