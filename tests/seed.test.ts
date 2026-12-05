@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { DB_VERSION, defaultSpace, normalizeDB, seedDB, seedItems } from "@/lib/seed";
+import { DB_VERSION, HALL_EVENT_ID, defaultSpace, normalizeDB, seedDB, seedItems } from "@/lib/seed";
 import { dashboard } from "@/lib/metrics";
 
 describe("normalizeDB", () => {
   it("returns the demo data for missing or broken input", () => {
-    expect(normalizeDB(null).events.length).toBe(3);
-    expect(normalizeDB({ events: "nope" }).events.length).toBe(3);
+    expect(normalizeDB(null).events.length).toBe(4);
+    expect(normalizeDB({ events: "nope" }).events.length).toBe(4);
   });
 
   it("upgrades data saved by the four-step version without losing events", () => {
@@ -74,6 +74,36 @@ describe("v3 upgrade: Hi3D model for the pelamin", () => {
     const raw = v2();
     raw.items.find((i: { id: string }) => i.id === "it-pelamin").modelUrl = "/models/own.glb";
     expect(normalizeDB(raw).items.find((i) => i.id === "it-pelamin")!.modelUrl).toBe("/models/own.glb");
+  });
+});
+
+describe("v4 upgrade: the event in the photo-built hall", () => {
+  const v3 = () => {
+    const db = JSON.parse(JSON.stringify(seedDB()));
+    db.version = 3;
+    db.events = db.events.filter((e: { id: string }) => e.id !== HALL_EVENT_ID);
+    return db;
+  };
+
+  it("adds the hall event once, with its venue kit, and keeps the saved events", () => {
+    const db = normalizeDB(v3());
+    expect(db.events.map((e) => e.id)).toEqual(["aisyah-daniel", "priya-arjun", "meiling-jason", HALL_EVENT_ID]);
+    expect(db.events[3].space).toEqual({ kind: "room", widthCm: 850, depthCm: 1650, heightCm: 320, kit: "village-hall" });
+    expect(dashboard(db.events, db.items).placementsNotFitting).toBe(0);
+    expect(normalizeDB(JSON.parse(JSON.stringify(db))).events.length).toBe(4);
+  });
+
+  it("does not bring the hall event back after the planner deleted it", () => {
+    const db = normalizeDB(v3());
+    const without = { ...db, events: db.events.filter((e) => e.id !== HALL_EVENT_ID) };
+    expect(normalizeDB(JSON.parse(JSON.stringify(without))).events.length).toBe(3);
+  });
+
+  it("leaves out items the vendor no longer has approved", () => {
+    const raw = v3();
+    raw.items.find((i: { id: string }) => i.id === "it-stand").status = "rejected";
+    const hall = normalizeDB(raw).events.find((e) => e.id === HALL_EVENT_ID)!;
+    expect(hall.placements.map((p) => p.itemId)).toEqual(["it-pelamin", "it-lantern"]);
   });
 });
 

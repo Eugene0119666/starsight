@@ -3,12 +3,13 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { GLTFLoader, type GLTF } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { buildKit, type BuiltKit } from "@/components/venue-kit-3d";
 import { checkFit, clampToSpace, footprint } from "@/lib/fit";
+import { asArray, loadModel } from "@/lib/glb";
 import { modelSize, type ModelSize } from "@/lib/model-size";
 import type { Item, Placement, Space } from "@/lib/types";
+import { kitOf } from "@/lib/venue-kit";
 
 /**
  * The event space in 3D, to scale (1 unit = 1 m), with the vendors' items where the planner placed them.
@@ -16,6 +17,7 @@ import type { Item, Placement, Space } from "@/lib/types";
  * show a simple stand-in shape at their typed size. Drag an item to move it (snaps to 5 cm and stays
  * inside the space), drag elsewhere to look around. Tint recolours the model without regenerating it.
  * Fit is still decided by checkFit on the typed sizes; a red outline marks an item that does not fit.
+ * A room with a venue kit (lib/venue-kit) is drawn as that hall: its floor, walls and Hi3D elements.
  *
  * Coordinates: placement xCm → x, zCm (towards the back) → −z. The back wall is at −z, guests stand at +z.
  */
@@ -41,42 +43,6 @@ export interface ItemSceneProps {
   bare?: boolean;
   className?: string;
 }
-
-/* ───────── shared GLB cache (one download and decode per file, reused by every scene) ───────── */
-
-interface LoadedModel {
-  scene: THREE.Group;
-  box: THREE.Box3;
-}
-
-const modelCache = new Map<string, Promise<LoadedModel>>();
-let loader: GLTFLoader | null = null;
-
-function loadModel(url: string): Promise<LoadedModel> {
-  let p = modelCache.get(url);
-  if (!p) {
-    loader ??= new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-    p = loader.loadAsync(url).then((gltf: GLTF) => {
-      gltf.scene.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (!m.isMesh) return;
-        // Hi3D meshes come without normals; smooth ones look right after the mesh is shrunk.
-        if (!m.geometry.getAttribute("normal")) m.geometry.computeVertexNormals();
-        for (const mat of asArray(m.material)) {
-          (mat as THREE.MeshStandardMaterial).flatShading = false;
-          mat.needsUpdate = true;
-        }
-      });
-      gltf.scene.updateMatrixWorld(true);
-      return { scene: gltf.scene, box: new THREE.Box3().setFromObject(gltf.scene) };
-    });
-    p.catch(() => modelCache.delete(url)); // let a later scene try again
-    modelCache.set(url, p);
-  }
-  return p;
-}
-
-const asArray = <T,>(x: T | T[]): T[] => (Array.isArray(x) ? x : [x]);
 
 /* ───────── tint: keep the model's shading, take the colour from the tint ───────── */
 
@@ -184,6 +150,8 @@ interface Ctx {
   room: THREE.Group;
   itemsRoot: THREE.Group;
   sun: THREE.DirectionalLight;
+  /** The venue kit drawn for the current space, if it has one. */
+  kit: BuiltKit | null;
   nodes: Map<string, Node>;
   invalidate: () => void;
   setView: (v: CameraView) => void;
@@ -195,7 +163,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
   const ctxRef = useRef<Ctx | null>(null);
   const propsRef = useRef(props);
   propsRef.current = props;
-  const spaceKey = `${space.kind}|${space.widthCm}|${space.depthCm}|${space.heightCm}|${bare}`;
+  const spaceKey = `${space.kind}|${space.widthCm}|${space.depthCm}|${space.heightCm}|${space.kit ?? ""}|${bare}`;
 
   useImperativeHandle(ref, () => ({
     capture: () => {
@@ -327,6 +295,15 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
     let raf = 0;
     const loop = () => {
       const moved = controls.update();
+      // roof trusses show from inside the hall and step aside once the camera is above the walls
+      const kit = ctxRef.current?.kit;
+      if (kit) {
+        const show = camera.position.y < kit.eaves + 0.3;
+        if (kit.trusses.visible !== show) {
+          kit.trusses.visible = show;
+          dirty = true;
+        }
+      }
       if (moved || dirty) {
         dirty = false;
         renderer.render(scene, camera);
@@ -400,7 +377,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
     el.addEventListener("pointerup", onUp);
     el.addEventListener("pointercancel", onUp);
 
-    ctxRef.current = { renderer, scene, camera, controls, room, itemsRoot, sun, nodes: new Map(), invalidate, setView };
+    ctxRef.current = { renderer, scene, camera, controls, room, itemsRoot, sun, kit: null, nodes: new Map(), invalidate, setView };
     resize();
     loop();
 
@@ -416,6 +393,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       if (c) {
         for (const n of c.nodes.values()) disposeNode(n);
         disposeGroup(c.room);
+        c.kit?.dispose();
       }
       envTex.dispose();
       renderer.dispose();
@@ -430,6 +408,12 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
     if (!c) return;
     disposeGroup(c.room);
     c.room.clear();
+    if (c.kit) {
+      c.scene.remove(c.kit.group);
+      c.kit.dispose();
+      c.kit = null;
+    }
+    const kit = bare ? null : kitOf(space);
     const W = space.widthCm / 100;
     const D = (space.kind === "table" ? space.widthCm : space.depthCm) / 100;
     const H = space.heightCm / 100;
@@ -448,6 +432,11 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
         const skirt = own(new THREE.Mesh(new THREE.CylinderGeometry(W / 2, W / 2 + 0.02, 0.72, 64, 1, true), new THREE.MeshStandardMaterial({ color: "#e4ddd0", roughness: 1 })));
         skirt.position.y = -0.4;
         own(ring(W / 2, H, "#948e82"));
+      } else if (kit) {
+        // a hall built from its elements; the dashed line still marks the clear height the items are checked against
+        c.kit = buildKit(kit, space, c.invalidate);
+        c.scene.add(c.kit.group);
+        own(rect(W - 0.02, D - 0.02, H, "#948e82"));
       } else {
         const fl = own(new THREE.Mesh(new THREE.PlaneGeometry(W, D), new THREE.MeshStandardMaterial({ color: FLOOR, roughness: 0.95 })));
         fl.rotation.x = -Math.PI / 2;

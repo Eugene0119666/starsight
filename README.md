@@ -18,7 +18,7 @@ A planner shows a client the event space in 3D before setup day, using the vendo
 |---|---|---|---|
 | 0 | Items | Vendor adds an item: photo, real size in cm, price (rent or sale), colours, optional GLB path. It waits for review | `app/(workspace)/items/new/page.tsx`, `components/ItemForm.tsx`, `lib/items.ts` |
 | 0 | Item page | Vendor checks it: Approve, Needs a new model, or Reject, with a note. Items with a GLB show the model inside an outline of the typed size, with the size test (width and depth within 10% when scaled by height). Changing size or price sends an approved item back for review | `app/(workspace)/items/[id]/page.tsx`, `components/ModelCheck.tsx`, `lib/model-size.ts` |
-| 1 | Brief & space | Planner fills the brief and picks the space: room, stage wall or round table, with width, depth and height in cm | `app/(workspace)/events/[id]/page.tsx` (BriefStep, SpaceFields) |
+| 1 | Brief & space | Planner fills the brief and picks the space: room, stage wall or round table, with width, depth and height in cm. A room can take a venue look: "Village hall", a hall put together from separate pieces around the measured floor (see "A venue from one photo") | `app/(workspace)/events/[id]/page.tsx` (BriefStep, SpaceFields, VenueLook), `lib/venue-kit.ts` |
 | 2 | Concept | Draft concept from a template, edit the palette, save up to 4 colour themes for the client | same file (ConceptStep, ThemeList), `lib/styles.ts` |
 | 3 | Items | Add approved items, drag them on a top view or in a 3D view, both to scale, rotate, set quantity and tint. The 3D view loads each item's Hi3D GLB (stand-in shapes for items without one), has overview, eye-level and top cameras, and can capture views for the client. Each item gets a fit badge, e.g. "Too wide by 20 cm" | `components/ItemsStep.tsx`, `components/SpacePlan.tsx`, `components/ItemScene.tsx`, `components/FitBadge.tsx`, `lib/fit.ts` |
 | 4 | Layout | Procedural 3D venue (three.js), live colours, capture views for the client. Not to scale | same file (LayoutStep), `components/VenueScene.tsx` |
@@ -62,6 +62,7 @@ protodrop/
 │   ├── ItemForm.tsx                    A
 │   ├── ShareSync.tsx                   C  publishes and pulls responses while the workspace is open
 │   ├── ItemScene.tsx                   B  the space and its items in 3D, to scale: GLB loading, drag, tint
+│   ├── venue-kit-3d.ts                 B  draws a venue kit: floor, court lines, walls, roof, Hi3D elements
 │   ├── ModelCheck.tsx                  B  model preview and size test on the item page
 │   ├── VenueScene.tsx                  B  procedural 3D venue (step 4, not to scale)
 │   └── Stepper.tsx, Sidebar.tsx, TopBar.tsx, EventCards.tsx, PaletteEditor.tsx, Segmented.tsx
@@ -69,6 +70,8 @@ protodrop/
 │   ├── types.ts                        C  Item, Space, Placement, Theme, WeddingEvent
 │   ├── fit.ts                          C/B fit check in cm (used by the top view and the 3D view)
 │   ├── model-size.ts                   B  size test: model scaled by height, width and depth within 10%
+│   ├── venue-kit.ts                    B  a venue as separate elements: where each goes for a measured room
+│   ├── glb.ts                          B  shared GLB loader and cache
 │   ├── quote.ts                        C  item quote in sen
 │   ├── budget.ts                       C  event totals, estimate lines
 │   ├── messages.ts                     C  WhatsApp text in 3 languages
@@ -83,7 +86,7 @@ protodrop/
 ├── public/models/                      B  shrunk Hi3D GLBs (pelamin-set.glb)
 ├── docs/hi3d-proof/                    B  input, settings, task ID and credits for every model
 ├── scripts/shrink-model.mjs            B  shrinks a Hi3D GLB for the web (glTF Transform through npx)
-├── tests/                              C/B fit, quote, messages, seed, items, share store, model size
+├── tests/                              C/B fit, quote, messages, seed, items, share store, model size, venue kit
 ├── vitest.config.mts
 └── package.json
 ```
@@ -107,7 +110,7 @@ Not built in part B yet: overlap checks between items, splitting a fused Hi3D mo
 | Planner data | Browser localStorage with seed data | Used. Supabase on hold |
 | Client pages | App server memory, written by the planner's browser | Used for the local demo. Cleared on restart |
 | 3D generation | Hi3D through MCP, shrunk with glTF Transform (Meshopt, WebP), GLB in `public/models` | Used. In-app API call on hold |
-| Tests | Vitest | 53 tests |
+| Tests | Vitest | 65 tests |
 | Hosting | Vercel | On hold |
 
 Cost: the local demo costs RM0 apart from Hi3D credits. Photos are resized to at most 900 px before saving so the browser store does not fill up.
@@ -132,6 +135,18 @@ To demo the client link on a phone, run the app on a laptop, open the event's st
 4. Set the item's 3D model to `/models/<name>.glb`, open the item page and read the size test. Mark it "Needs a new model" if it fails.
 5. Add the proof to `docs/hi3d-proof/<name>/`: the input image, settings, task ID and credits.
 
+## A venue from one photo
+
+One photo of a hall, given to Hi3D whole, came back as a single fused mesh: no real scale, a bumpy floor, a stray wall across the middle (`docs/hi3d-proof/` has the notes). Nothing can be measured against that. So the hall is built the way a game level is blocked out:
+
+1. Split the photo into its elements: the stage end wall, a window with curtains, a roof truss.
+2. Make a clean single-element picture of each, and a Hi3D model from each picture.
+3. Put the pieces around a flat floor drawn at the measured size (`lib/venue-kit.ts`): the stage end closes the back wall to wall, a truss sits between every pair of bays, a window in every bay. Walls and roof are plain geometry. They face inwards only, so the overview looks into the hall and the eye-level view stands inside it.
+
+The badminton court on the floor is drawn at its real size (13.40 × 6.10 m), which is also how the hall's starting size was estimated from the photo. Nothing in the kit stands on the floor, so the fit check is unchanged: items are checked against the typed width, depth and clear height under the roof beams.
+
+The seeded event "Nurul & Hakim" uses it. Each element shows a simple stand-in shape until its Hi3D model is in `public/venues/village-hall/`, or if the file fails to load.
+
 ## Known limits
 
 - Client pages live in the app server's memory: they are cleared when the server restarts and are not shared between serverless instances, so a Vercel deployment needs a real store (Supabase, on hold) first.
@@ -142,6 +157,7 @@ To demo the client link on a phone, run the app on a laptop, open the event's st
 - The 3D view shows one unit of each placement, and does not check whether items overlap.
 - Only the pelamin has a Hi3D model, made from a simulated picture. Hi3D returns a whole set as one mesh, so its parts cannot be moved separately.
 - Tint recolours the whole model: shading comes from the model, colour from the tint.
+- The village hall's sizes are estimated from the court lines in one photo, not measured on site. Its right wall is plain (the photo's noticeboard and side door are left out).
 - All seed vendors, items and prices are made up.
 
 ## Evidence to record

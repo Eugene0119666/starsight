@@ -62,6 +62,8 @@ export interface Space {
   widthCm: number;
   depthCm: number;
   heightCm: number;
+  /** Venue look for a room: a hall built from separate Hi3D elements (lib/venue-kit). Missing or null = plain room. */
+  kit?: "village-hall" | null;
 }
 
 /** review = waiting for the vendor's check; needs-model = shape is wrong, regenerate with Hi3D and replace the GLB (part B). */

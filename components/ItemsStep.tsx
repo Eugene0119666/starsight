@@ -13,6 +13,7 @@ import { checkFit, clampToSpace } from "@/lib/fit";
 import { fmtSen, itemQuote } from "@/lib/quote";
 import { newId } from "@/lib/seed";
 import type { Item, Placement, Rotation, WeddingEvent } from "@/lib/types";
+import { kitOf } from "@/lib/venue-kit";
 
 const ROTATIONS: Rotation[] = [0, 90, 180, 270];
 
@@ -80,7 +81,9 @@ export function ItemsStep({
     return v.trim() !== "" && Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : prev;
   };
 
-  const spaceName = ev.space.kind === "table" ? `Round table, ${ev.space.widthCm} cm across` : `${ev.space.kind === "stage" ? "Stage wall" : "Room"}, ${ev.space.widthCm} × ${ev.space.depthCm} cm`;
+  const kit = kitOf(ev.space);
+  const spaceName =
+    ev.space.kind === "table" ? `Round table, ${ev.space.widthCm} cm across` : `${ev.space.kind === "stage" ? "Stage wall" : (kit?.name ?? "Room")}, ${ev.space.widthCm} × ${ev.space.depthCm} cm`;
 
   return (
     <section className="card p-6">
@@ -154,7 +157,9 @@ export function ItemsStep({
           <p className="mt-2 text-xs text-muted">
             {view === "top"
               ? "Top view, to scale. Drag an item to move it. Each badge checks one unit of the item."
-              : "3D, to scale, 1 m grid. Drag an item to move it, drag elsewhere to look around. Items with a Hi3D model show the real shape; the rest are stand-ins at their size. Each placement shows one unit."}
+              : kit
+                ? "3D, to scale. The hall is put together from separate Hi3D pieces around the measured floor; the court lines are drawn at their real size (13.4 × 6.1 m). Drag an item to move it, drag elsewhere to look around. Each placement shows one unit."
+                : "3D, to scale, 1 m grid. Drag an item to move it, drag elsewhere to look around. Items with a Hi3D model show the real shape; the rest are stand-ins at their size. Each placement shows one unit."}
           </p>
 
           {ev.placements.length === 0 ? (

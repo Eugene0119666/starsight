@@ -44,6 +44,7 @@ import { fmtSen, itemQuote, toSen } from "@/lib/quote";
 import { LANGS, clientMessage, whatsappLink, type Lang } from "@/lib/messages";
 import { defaultSpace } from "@/lib/seed";
 import { useSyncState, type SyncState } from "@/lib/share-client";
+import { VILLAGE_HALL, kitOf, kitSpace } from "@/lib/venue-kit";
 import {
   SPACE_KINDS,
   VENUES,
@@ -375,6 +376,35 @@ function SpaceFields({ ev, update }: Omit<StepProps, "next">) {
       {!spaceOk(sp) && (
         <p className="mt-2 text-sm text-red-400">
           Each size must be between {SPACE_MIN} and {SPACE_MAX} cm.
+        </p>
+      )}
+      {sp.kind === "room" && <VenueLook sp={sp} update={update} />}
+    </div>
+  );
+}
+
+type Look = "plain" | "village-hall";
+const LOOKS: { v: Look; label: string }[] = [
+  { v: "plain", label: "Plain room" },
+  { v: "village-hall", label: VILLAGE_HALL.name },
+];
+
+/** How the room is drawn in 3D: a plain room, or a hall built from separate Hi3D pieces around the measured floor. */
+function VenueLook({ sp, update }: { sp: Space; update: StepProps["update"] }) {
+  const kit = kitOf(sp);
+  return (
+    <div className="mt-4 border-t border-line pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="text-sm font-semibold">Venue look in 3D</div>
+          <p className="text-xs text-muted">A hall fills in its own sizes, which you can change. Items are always checked against the sizes above.</p>
+        </div>
+        <Segmented<Look> value={kit ? "village-hall" : "plain"} options={LOOKS} onChange={(v) => update({ space: v === "plain" ? { ...sp, kit: null } : kitSpace(VILLAGE_HALL) })} />
+      </div>
+      {kit && (
+        <p className="mt-2 text-xs text-muted">
+          Built from one photo, piece by piece: Hi3D models the stage end, a window and a roof truss, and the floor and walls are drawn at the sizes above. Height is the clear height under the roof
+          beams. {kit.sizeNote}
         </p>
       )}
     </div>
