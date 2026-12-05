@@ -69,7 +69,7 @@ export default function CustomersPage() {
                     </td>
                     <td className="px-5 py-3 text-muted">{eventStatus(e)}</td>
                     <td className="px-5 py-3">
-                      <Link href={`/events/${e.id}`} className="text-muted hover:text-forest" aria-label="Open event">
+                      <Link href={`/budgets?event=${encodeURIComponent(e.id)}`} className="text-muted hover:text-forest" aria-label="Open cost summary">
                         <ArrowUpRight className="h-4 w-4" />
                       </Link>
                     </td>

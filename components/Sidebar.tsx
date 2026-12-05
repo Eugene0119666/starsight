@@ -6,6 +6,7 @@ import {
   CalendarHeart,
   CircleHelp,
   Coins,
+  CreditCard,
   FolderOpen,
   LayoutGrid,
   LogOut,
@@ -24,6 +25,7 @@ const nav = [
   { href: "/assets", label: "Assets", icon: FolderOpen, match: (p: string) => p.startsWith("/assets") },
   { href: "/customers", label: "Customers", icon: Wallet, match: (p: string) => p.startsWith("/customers") },
   { href: "/credits", label: "Credits", icon: Coins, match: (p: string) => p.startsWith("/credits") },
+  { href: "/billing", label: "Plans & credits", icon: CreditCard, match: (p: string) => p.startsWith("/billing") },
 ];
 
 const adminNav = [
