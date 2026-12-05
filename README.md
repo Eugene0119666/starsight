@@ -72,7 +72,7 @@ protodrop/
 │   ├── AssetPicker.tsx, AssetThumb.tsx B  choose or add a photo or model from the asset library
 │   ├── ShareSync.tsx                   C  publishes and pulls responses while the workspace is open
 │   ├── ItemScene.tsx                   B  the space and its items in 3D, to scale: GLB loading, drag, tint
-│   ├── venue-kit-3d.ts                 B  draws a venue kit: the hall with photo crops, or the garden
+│   ├── venue-kit-3d.ts                 B  draws a venue kit: the hall modelled in 3D, or the garden
 │   ├── ModelCheck.tsx                  B  model preview and size test on the item page
 │   ├── Hi3dConnect.tsx                 B  Hi3D connection card on the Assets page
 │   ├── StudioKeyForm.tsx               B  the one field where a browser is given the studio key
@@ -118,7 +118,7 @@ protodrop/
 │   ├── image.ts                           photo resize before saving
 │   └── styles.ts                          brand name, style presets, template concept
 ├── public/models/                      B  shrunk Hi3D GLBs (pelamin-set.glb) and the sample hall (sample-hall.glb)
-├── public/venues/                      B  photo crops for the venue kits
+├── public/venues/                      B  photo crops for the venue kits (kept; the hall no longer uses them)
 ├── docs/hi3d-proof/                    B  input, settings, task ID and credits for every model
 ├── scripts/shrink-model.mjs            B  shrinks a Hi3D GLB for the web (glTF Transform through npx)
 ├── scene-editor/                       B  Jinyang's standalone 360° scene editor (Python server, raw WebGL); its viewer logic is ported into the app
@@ -244,7 +244,7 @@ One photo of a hall, given to Hi3D whole, came back as a single fused mesh: no r
 
 1. The photo is split into its pieces: the stage end wall, a window, a roof truss.
 2. The floor, walls, roof and trusses are plain shapes at the measured size (`lib/venue-kit.ts`, drawn by `components/venue-kit-3d.ts`). The stage end closes the back wall to wall, a truss sits between every pair of bays, a window in every bay. Walls and roof face inwards only, so the overview looks into the hall and the eye-level view stands inside it.
-3. Crops of the photo (`public/venues/village-hall/`) give the stage end and the windows their real look. The colours of the walls, floor and roof were picked from the photo, and the crops were toned to match. Strip lights, a noticeboard, a side door and a heater are drawn as shapes.
+3. The stage end and the windows are modelled in 3D from the photo, so they keep their depth from any angle: a stage set back 3 m behind the end wall with a timber floor, a timber frame round the opening, red velvet curtains as folded fabric (slightly parted), a panelled door either side with an exit sign above, and speaker boxes angled at the room. Each window is a white two-pane sash set into an opening in the left wall, with a reveal, a window board, daylight behind the glass and patterned curtains on a brass rod. Sizes follow the photo's proportions at the typed width; doors, stage height and signs use standard sizes. The colours were picked from the photo. Strip lights, a bar of stage lamps, a noticeboard, a side door and a heater are drawn as shapes. No photo is pasted on, so nothing looks like a poster up close.
 
 The badminton court on the floor is drawn at its real size (13.40 × 6.10 m), which is also how the hall's starting size was estimated from the photo. Nothing in the kit stands on the floor, so the fit check is unchanged: items are checked against the typed width, depth and clear height under the roof beams. If a piece is given a Hi3D model later (`modelUrl` in the kit), the model replaces its shapes.
 
@@ -290,7 +290,7 @@ How it works (`lib/room-from-photos.ts`, tested in `tests/room-from-photos.test.
 - Only the pelamin has a Hi3D model, made from a simulated picture. Hi3D returns a whole set as one mesh, so its parts cannot be moved separately.
 - Tint recolours the whole model: shading comes from the model, colour from the tint.
 - Without the studio key the asset library is kept per browser: another laptop starts with an empty library, and clearing site data empties it. With the key, see [Studio library](#studio-library). Events and items are still kept per browser; only templates of them are shared. Models sent with a client link are kept with the page: in server memory without a database (cleared on restart, 30 MB each, 300 MB in all), else in Blob or `.data/files`.
-- The village hall's sizes are estimated from the court lines in one photo, and the garden's from one photo by eye, not measured on site. The photo crops are flat: the stage and its curtains have no depth up close.
+- The village hall's sizes are estimated from the court lines in one photo, and the garden's from one photo by eye, not measured on site. The hall's pieces are modelled by eye from that photo: the curtain folds, door panels and window pattern are close, not exact copies.
 - Hi3D from the app is built and tested up to the sign-in link and the guards, but no real model has been made from the app yet. Hi3D's reply shapes are read by field name, so a renamed field shows "came back in a shape the app does not know" instead of failing silently.
 - One Hi3D account per app copy: whoever connects pays for every model made from it.
 - All seed vendors, items and prices are made up.
