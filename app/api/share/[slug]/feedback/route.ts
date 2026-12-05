@@ -18,7 +18,7 @@ export async function POST(req: NextRequest, ctx: { params: Promise<{ slug: stri
   const note = typeof body.note === "string" ? body.note.trim().slice(0, 1000) : "";
   if (!decision) return NextResponse.json({ error: "bad_decision" }, { status: 400, headers: noStore });
   if (decision === "changes" && !note) return NextResponse.json({ error: "note_required" }, { status: 400, headers: noStore });
-  const snap = addShareFeedback(slug, { name, decision, note });
+  const snap = await addShareFeedback(slug, { name, decision, note });
   if (!snap) return NextResponse.json({ error: "not_found" }, { status: 404, headers: noStore });
   return NextResponse.json({ ok: true, feedback: snap.feedback }, { headers: noStore });
 }

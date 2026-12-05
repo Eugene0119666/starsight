@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { Hi3dError } from "./core";
-import { allowed, enabled } from "./server";
+import { allowed, enabled, missingStorage } from "./server";
 
 /** Shared by the /api/hi3d routes: the admin-key check, and Hi3D errors turned into plain JSON answers. */
 
@@ -13,6 +13,8 @@ const STATUS: Record<Hi3dError["code"], number> = { not_connected: 409, auth: 40
 export async function guarded(req: Request, run: () => Promise<Response>): Promise<Response> {
   if (!enabled()) return fail(403, "off", "Hi3D is off on this server. Set HI3D_ADMIN_KEY (16 characters or more) and restart.");
   if (!allowed(req)) return fail(403, "key", "Type the admin key on the Assets page to use Hi3D from this browser.");
+  const missing = missingStorage();
+  if (missing) return fail(503, "off", `Hi3D needs ${missing} on Vercel. Add the Neon database and a public Blob store to the project.`);
   try {
     return await run();
   } catch (e) {

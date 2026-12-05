@@ -49,12 +49,24 @@ export async function sendFeedback(slug: string, f: Omit<Feedback, "at">): Promi
  * Copy uploaded 3D models from this browser's asset library to the server, so the client's phone can load them.
  * A model that cannot be sent leaves a stand-in shape on the client page; the rest of the proposal still works.
  */
-async function sendModels(slug: string, ids: string[]) {
+async function sendModels(slug: string, ids: string[], mode: "blob" | "direct") {
   const { modelBlob } = await import("./asset-store");
   for (const id of ids) {
     const blob = await modelBlob(id);
     if (!blob) continue;
-    await fetch(`${api(slug)}/models/${id}`, { method: "PUT", headers: { "Content-Type": "model/gltf-binary", "x-share-token": ownerToken() }, body: blob }).catch(() => {});
+    const url = `${api(slug)}/models/${id}`;
+    try {
+      if (mode === "blob") {
+        // on Vercel: straight to Blob storage (a function takes at most 4.5 MB), then ask the server to check it
+        const { upload } = await import("@vercel/blob/client");
+        await upload(`share-models/${slug}/${id}.glb`, blob, { access: "public", handleUploadUrl: url, clientPayload: ownerToken(), contentType: "model/gltf-binary" });
+        await fetch(url, { method: "PUT", headers: { "x-share-token": ownerToken() } });
+      } else {
+        await fetch(url, { method: "PUT", headers: { "Content-Type": "model/gltf-binary", "x-share-token": ownerToken() }, body: blob });
+      }
+    } catch {
+      /* this model stays a stand-in shape on the client page */
+    }
   }
 }
 
@@ -102,9 +114,10 @@ export function useShareSync(ev: WeddingEvent | null, items: Item[]): SyncState 
         if (r.status === 403) return setState("taken");
         if (!r.ok) throw new Error(String(r.status));
         liveSlug.current = slug;
-        const body = (await r.json()) as { feedback?: Feedback[]; missingModels?: string[] };
+        const body = (await r.json()) as { feedback?: Feedback[]; missingModels?: string[]; modelUpload?: "blob" | "direct"; stored?: ShareStorage };
+        if (body.stored) setStorage(body.stored);
         if (body.feedback?.length) mergeFeedback(e.id, body.feedback);
-        if (body.missingModels?.length) await sendModels(slug, body.missingModels);
+        if (body.missingModels?.length) await sendModels(slug, body.missingModels, body.modelUpload ?? "direct");
         setState("live");
       } catch {
         setState("error");
@@ -126,6 +139,28 @@ export function useShareSync(ev: WeddingEvent | null, items: Item[]): SyncState 
   }, [published, slug, ev?.id]);
 
   return state;
+}
+
+/* Where the server keeps client pages, so the event page only warns about restarts when they are in memory. */
+export type ShareStorage = "database" | "memory";
+let storage: ShareStorage | null = null;
+const storageSubs = new Set<() => void>();
+
+function setStorage(s: ShareStorage) {
+  if (storage === s) return;
+  storage = s;
+  storageSubs.forEach((f) => f());
+}
+
+export function useShareStorage(): ShareStorage | null {
+  return useSyncExternalStore(
+    (cb) => {
+      storageSubs.add(cb);
+      return () => storageSubs.delete(cb);
+    },
+    () => storage,
+    () => null,
+  );
 }
 
 /* Sync state per event, reported by components/ShareSync (mounted once in the workspace layout) and read by the event page. */

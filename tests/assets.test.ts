@@ -15,7 +15,7 @@ import {
   uploadKind,
 } from "@/lib/assets";
 import { sha256HexSync } from "@/lib/sha256";
-import { deleteShare, getModel, missingModels, putModel, putShare } from "@/lib/share-server";
+import { deleteShare, getModel, mayAddModel, missingModels, putModel, putShare } from "@/lib/share-server";
 import { seedDB } from "@/lib/seed";
 
 const MB = 1024 * 1024;
@@ -94,29 +94,32 @@ describe("models shared with the client link", () => {
   const items = db.items.map((i) => (i.id === "it-stand" ? { ...i, modelUrl: assetRef(id) } : i));
   const ev = db.events.find((e) => e.id === "aisyah-daniel")!;
 
-  it("asks for the uploaded models the proposal uses, then serves them", () => {
-    deleteShare("aisyah-daniel");
-    putShare("aisyah-daniel", ev, items, TOKEN);
-    expect(missingModels("aisyah-daniel")).toEqual([id]);
-    expect(putModel("aisyah-daniel", id, model)).toBe("ok");
-    expect(missingModels("aisyah-daniel")).toEqual([]);
-    expect(getModel("aisyah-daniel", id)).toEqual(model);
+  it("asks for the uploaded models the proposal uses, then serves them", async () => {
+    await deleteShare("aisyah-daniel");
+    await putShare("aisyah-daniel", ev, items, TOKEN);
+    expect(await missingModels("aisyah-daniel")).toEqual([id]);
+    expect(await putModel("aisyah-daniel", id, model)).toBe("ok");
+    expect(await missingModels("aisyah-daniel")).toEqual([]);
+    expect(await getModel("aisyah-daniel", id)).toEqual({ data: model });
   });
 
-  it("only takes the exact file the items point at", () => {
+  it("only takes the exact file the items point at", async () => {
     const other = glb(4);
-    expect(putModel("aisyah-daniel", idOf(other), other)).toBe("not_used");
-    expect(putModel("aisyah-daniel", id, glb(5))).toBe("wrong_hash");
-    expect(putModel("aisyah-daniel", id, new Uint8Array(64))).toBe("not_glb");
-    expect(putModel("no-such-page", id, model)).toBe("not_found");
+    expect(await putModel("aisyah-daniel", idOf(other), other)).toBe("not_used");
+    expect(await putModel("aisyah-daniel", id, glb(5))).toBe("wrong_hash");
+    expect(await putModel("aisyah-daniel", id, new Uint8Array(64))).toBe("not_glb");
+    expect(await putModel("no-such-page", id, model)).toBe("not_found");
+    expect(await mayAddModel("aisyah-daniel", id, "someone-else-token-000002")).toBe("not_owner");
+    expect(await mayAddModel("aisyah-daniel", idOf(other), TOKEN)).toBe("not_used");
+    expect(await mayAddModel("aisyah-daniel", id, TOKEN)).toBe("ok");
   });
 
-  it("drops a model when the proposal stops using it or is removed", () => {
-    putShare("aisyah-daniel", ev, db.items, TOKEN);
-    expect(getModel("aisyah-daniel", id)).toBeNull();
-    putShare("aisyah-daniel", ev, items, TOKEN);
-    putModel("aisyah-daniel", id, model);
-    deleteShare("aisyah-daniel");
-    expect(getModel("aisyah-daniel", id)).toBeNull();
+  it("drops a model when the proposal stops using it or is removed", async () => {
+    await putShare("aisyah-daniel", ev, db.items, TOKEN);
+    expect(await getModel("aisyah-daniel", id)).toBeNull();
+    await putShare("aisyah-daniel", ev, items, TOKEN);
+    await putModel("aisyah-daniel", id, model);
+    await deleteShare("aisyah-daniel");
+    expect(await getModel("aisyah-daniel", id)).toBeNull();
   });
 });

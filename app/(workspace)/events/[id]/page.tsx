@@ -45,7 +45,7 @@ import { checkFit } from "@/lib/fit";
 import { fmtSen, itemQuote, toSen } from "@/lib/quote";
 import { LANGS, clientMessage, whatsappLink, type Lang } from "@/lib/messages";
 import { defaultSpace } from "@/lib/seed";
-import { useSyncState, type SyncState } from "@/lib/share-client";
+import { useShareStorage, useSyncState, type SyncState } from "@/lib/share-client";
 import { KITS, kitOf, kitSpace, type KitId } from "@/lib/venue-kit";
 import {
   SPACE_KINDS,
@@ -1050,10 +1050,18 @@ function SharePanel({ ev, items, update, total, sync }: { ev: WeddingEvent; item
           </div>
         </div>
       )}
-      <p className="mt-5 text-xs text-muted">
-        Demo server: the client page is kept in the app server’s memory, so it is cleared when the server restarts. Your events stay saved in this browser.
-      </p>
+      <MemoryNotice />
     </Panel>
+  );
+}
+
+/** Shown only when the server keeps client pages in memory (no database set up). */
+function MemoryNotice() {
+  if (useShareStorage() !== "memory") return null;
+  return (
+    <p className="mt-5 text-xs text-muted">
+      Demo server: the client page is kept in the app server’s memory, so it is cleared when the server restarts. Your events stay saved in this browser.
+    </p>
   );
 }
 
