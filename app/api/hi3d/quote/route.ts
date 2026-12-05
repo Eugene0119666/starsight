@@ -6,7 +6,7 @@ import { quoteModelForUser } from "@/lib/hi3d/server";
 /**
  * POST /api/hi3d/quote
  * Gets Hi3D's live free quote for 1-4 item pictures and binds the quote strictly to the signed-in user.
- * Returns the user's own Starsight quota summary — never Hi3D's provider account balance.
+ * Returns the user's own StarSight quota summary — never Hi3D's provider account balance.
  */
 export async function POST(req: Request) {
   return guardedUser(req, async (user) => {

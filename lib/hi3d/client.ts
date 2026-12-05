@@ -89,7 +89,7 @@ export interface Hi3dTask {
 }
 
 export const hi3d = {
-  /** Planner-safe status: Hi3D availability + this user's own Starsight credits (never provider balance). */
+  /** Planner-safe status: Hi3D availability + this user's own StarSight credits (never provider balance). */
   status: () => json<Hi3dPlannerStatus>("/api/hi3d/status"),
   /** Admin-only status: includes Hi3D provider account balance and encryption/storage details. */
   adminStatus: () => json<Hi3dAdminStatus>("/api/admin/hi3d/status"),
@@ -100,7 +100,7 @@ export const hi3d = {
   /** Live quote from Hi3D (free), bound to the signed-in planner. */
   quote: (references: Reference[], prompt: string, item?: { itemId?: string; itemName?: string }) =>
     json<Hi3dQuote>("/api/hi3d/quote", { method: "POST", body: { references, prompt, itemId: item?.itemId, itemName: item?.itemName } }),
-  /** Confirm and reserve internal Starsight credits before submitting the quoted Hi3D job. */
+  /** Confirm and reserve internal StarSight credits before submitting the quoted Hi3D job. */
   generate: (quoteId: string) =>
     json<Hi3dGenerateResult>("/api/hi3d/generate", { method: "POST", body: { quoteId, confirmed: true } }),
   /** Poll task progress for a job owned by the signed-in user. */

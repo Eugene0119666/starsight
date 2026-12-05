@@ -3,15 +3,17 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { assetIdFromHash, cleanName, isGlb, modelRefOf, nameFromFile, uploadKind, type Asset, type AssetKind } from "./assets";
 import { shrinkImage } from "./image";
+import type { TemplateSummary } from "./library";
 import { sha256Hex } from "./sha256";
 
 /**
- * Owner-scoped private asset library backed by `/api/assets` (stored in Vercel Private Blob / Neon / local private files).
+ * Owner-scoped private asset library backed by `/api/assets` (stored in Vercel Private Blob / Neon / local private files),
+ * plus owner-scoped saved event templates from `/api/library`.
  *
- * - Another device signed into the same account immediately sees all uploaded photos and 3D models.
+ * - Another device signed into the same account immediately sees all uploaded photos, 3D models, and saved templates.
  * - On Vercel with `PRIVATE_BLOB_READ_WRITE_TOKEN` (`uploadMode: "presigned"`), files upload straight to Vercel Private
- *   Blob via narrowly scoped `@vercel/blob` 2.9 private signed URLs (`/api/assets/upload` + `/api/assets/finalize`),
- *   working cleanly above Vercel's 4.5 MB function body limit up to 50 MB.
+ *   Blob via narrowly scoped `@vercel/blob` 2.9 private signed URLs (`/api/assets/upload` + `/api/assets/finalize`, with
+ *   `allowOverwrite: false` and safe finalize retry), working cleanly above Vercel's 4.5 MB function body limit up to 50 MB.
  * - Locally / without Private Blob (`uploadMode: "direct"`), retains the simple multipart `POST /api/assets` path.
  * - Private assets are read strictly via owner-authenticated `/api/assets/[id]/content` (signed GET redirect on Private
  *   Blob, or direct stream locally) — never written to public Blob.
@@ -24,11 +26,12 @@ export class AssetError extends Error {}
 export interface AssetLibrary {
   uploads: Asset[];
   builtIn: Asset[];
+  templates: TemplateSummary[];
   ready: boolean;
   error: string | null;
 }
 
-const EMPTY: AssetLibrary = { uploads: [], builtIn: [], ready: false, error: null };
+const EMPTY: AssetLibrary = { uploads: [], builtIn: [], templates: [], ready: false, error: null };
 /** Use Vercel Blob multipart uploads above 5 MB for reliable direct transfers of large GLBs. */
 const MULTIPART_THRESHOLD_BYTES = 5 * 1024 * 1024;
 let snap: AssetLibrary = EMPTY;
@@ -62,6 +65,9 @@ export function setAssetClientUser(userId: string | null) {
     subs.forEach((f) => f());
   }
 }
+
+export const setTemplates = (templates: TemplateSummary[]) => emit({ templates });
+export const currentTemplates = () => snap.templates;
 
 /* ───────── reading ───────── */
 
@@ -98,16 +104,27 @@ async function fetchUserUploads(): Promise<Asset[]> {
   return Array.isArray(data.assets) ? data.assets : [];
 }
 
-/** Load the library once (or again with force). */
+async function fetchUserTemplates(): Promise<TemplateSummary[]> {
+  try {
+    const r = await fetch("/api/library", { cache: "no-store" });
+    if (!r.ok) return [];
+    const data = (await r.json()) as { templates?: TemplateSummary[] };
+    return Array.isArray(data.templates) ? data.templates : [];
+  } catch {
+    return [];
+  }
+}
+
+/** Load the library and saved templates once (or again with force). */
 export function loadAssets(force = false): Promise<void> {
   if (loading && !force) return loading;
   loading = (async () => {
-    const builtIn = await fetchBuiltIn();
+    const [builtIn, templates] = await Promise.all([fetchBuiltIn(), fetchUserTemplates()]);
     try {
       const uploads = await fetchUserUploads();
-      emit({ uploads: uploads.sort((a, b) => b.createdAt - a.createdAt), builtIn, ready: true, error: null });
+      emit({ uploads: uploads.sort((a, b) => b.createdAt - a.createdAt), builtIn, templates, ready: true, error: null });
     } catch {
-      emit({ builtIn, ready: true, error: "Could not load your private assets from the server." });
+      emit({ builtIn, templates, ready: true, error: "Could not load your private assets from the server." });
     }
   })();
   return loading;

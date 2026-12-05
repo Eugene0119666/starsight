@@ -119,7 +119,7 @@ export function db(): Promise<NeonQueryFunction<false, false>> {
     await sql`CREATE TABLE IF NOT EXISTS pd_share_models (slug text NOT NULL, id text NOT NULL, url text NOT NULL, bytes integer NOT NULL, at bigint NOT NULL, PRIMARY KEY (slug, id))`;
     await sql`CREATE TABLE IF NOT EXISTS pd_kv (key text PRIMARY KEY, value text NOT NULL, updated_at bigint NOT NULL)`;
 
-    // Internal Starsight generation quota accounts, quotes, jobs, and immutable ledger
+    // Internal StarSight generation quota accounts, quotes, jobs, and immutable ledger
     await sql`CREATE TABLE IF NOT EXISTS pd_credit_accounts (
       user_id text PRIMARY KEY REFERENCES pd_users(id) ON DELETE CASCADE,
       allowance integer NOT NULL DEFAULT 0 CHECK (allowance >= 0),
@@ -181,6 +181,16 @@ export function db(): Promise<NeonQueryFunction<false, false>> {
     )`;
     await sql`CREATE INDEX IF NOT EXISTS pd_credit_ledger_user_idx ON pd_credit_ledger (user_id, created_at DESC)`;
 
+    // Owner-scoped reusable event templates (JSON only; private assets use pd_assets + private storage)
+    await sql`CREATE TABLE IF NOT EXISTS pd_library_templates (
+      owner text NOT NULL,
+      id text NOT NULL,
+      name text NOT NULL,
+      data jsonb NOT NULL,
+      created_at bigint NOT NULL,
+      updated_at bigint NOT NULL,
+      PRIMARY KEY (owner, id)
+    )`;
     return sql;
   })();
   ready.catch(() => (ready = null));

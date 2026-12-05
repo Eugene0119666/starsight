@@ -3,10 +3,10 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: {
-    default: "Starsight — event previews your clients can see",
-    template: "%s — Starsight",
+    default: "StarSight — event previews your clients can see",
+    template: "%s — StarSight",
   },
-  applicationName: "Starsight",
+  applicationName: "StarSight",
   description: "Show a client their event space in 3D with vendors' real items, a quote and a link they can approve.",
 };
 

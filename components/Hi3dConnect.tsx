@@ -172,14 +172,14 @@ export function Hi3dConnect({ onStatusChange }: { onStatusChange?: () => void })
 
       {view.s === "ready" && view.status.connected && view.status.connectedAt && (
         <p className="mt-3 text-xs text-muted">
-          Connected on {new Date(view.status.connectedAt).toLocaleString("en-MY", { dateStyle: "medium", timeStyle: "short" })}. Planners never see this provider account balance; they only see their own internal Starsight quota.
+          Connected on {new Date(view.status.connectedAt).toLocaleString("en-MY", { dateStyle: "medium", timeStyle: "short" })}. Planners never see this provider account balance; they only see their own internal StarSight quota.
         </p>
       )}
 
       <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-line bg-canvas px-4 py-3 text-xs leading-relaxed text-muted">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-forest" />
         <span>
-          <strong>Demo vs public production:</strong> This demo may use the admin-configured Hi3D MCP account with internal Starsight quotas (no sales, payments, or rollover). Because Hi3D personal credits are non-transferable, any public paid multi-tenant launch requires a separately authorized Hi3D commercial API or agreement.
+          <strong>Demo vs public production:</strong> This demo may use the admin-configured Hi3D MCP account with internal StarSight quotas (no sales, payments, or rollover). Because Hi3D personal credits are non-transferable, any public paid multi-tenant launch requires a separately authorized Hi3D commercial API or agreement.
         </span>
       </div>
 

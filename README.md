@@ -1,6 +1,8 @@
-# Starsight
+# StarSight
 
 3D event space preview for small event planners and the vendors who rent or sell event items.
+
+Formerly ProtoDrop. The GitHub repository and the live address (protodrop.vercel.app) keep the old name for now, and so do the browser storage keys, so saved data and client links keep working.
 
 ATOX x TAMAPUSC Malaysia AI Hackathon 2026 · Team MY-68 (MMU) · Tracks: SMEs (main) and Hi3D
 
@@ -18,7 +20,7 @@ A planner shows a client the event space in 3D before setup day, using the vendo
 |---|---|---|---|
 | 0 | Items | Vendor adds an item: photo, real size in cm, price (rent or sale), colours, optional 3D model, the photo and model picked from Assets or uploaded there. It waits for review | `app/(workspace)/items/new/page.tsx`, `components/ItemForm.tsx`, `lib/items.ts` |
 | 0 | Item page | Vendor checks it: Approve, Needs a new model, or Reject, with a note. Items with a GLB show the model inside an outline of the typed size, with the size test (width and depth within 10% when scaled by height). Changing size or price sends an approved item back for review | `app/(workspace)/items/[id]/page.tsx`, `components/ModelCheck.tsx`, `lib/model-size.ts` |
-| 1 | Brief & space | Planner fills the brief and picks the space: room, stage wall or round table, with width, depth and height in cm. A room can take a venue look, "Village hall" or "Flower garden", drawn in code around the measured floor (see "A venue from one photo"), or a "Venue model (GLB)": the whole venue as one model, scaled to the measured width, with a report of how far its length and height are from the typed sizes (see "A venue as one model") | `app/(workspace)/events/[id]/page.tsx` (BriefStep, SpaceFields, VenueLook, VenueModelPanel), `lib/venue-kit.ts`, `lib/venue-model.ts` |
+| 1 | Brief & space | Planner fills the brief and picks the space: room, stage wall or round table, with width, depth and height in cm. A room can take a venue look, "Village hall" or "Flower garden", drawn in code around the measured floor (see "A venue from one photo"), or a "Venue model (GLB)": the whole venue as one model, scaled to the measured width, with a report of how far its length and height are from the typed sizes (see "A venue as one model"). **Build from photos** makes that model from one photo per wall, in the browser (see "A venue from wall photos") | `app/(workspace)/events/[id]/page.tsx` (BriefStep, SpaceFields, VenueLook, VenueModelPanel), `lib/venue-kit.ts`, `lib/venue-model.ts`, `components/RoomFromPhotos.tsx`, `lib/room-from-photos.ts` |
 | 2 | Concept | Draft concept from a template, edit the palette, save up to 4 colour themes for the client | same file (ConceptStep, ThemeList), `lib/styles.ts` |
 | 3 | Items | Add approved items, drag them on a top view or in a 3D view, both to scale, rotate, set quantity and tint. The 3D view loads each item's Hi3D GLB (stand-in shapes for items without one), has overview, eye-level and top cameras, and can capture views for the client. With a venue model the walls facing the camera and the roof step aside, items go on an area (floor, stage, lawn) and stay on it, and buttons above the selected item rotate, copy or remove it. Each item gets a fit badge, e.g. "Too wide by 20 cm" | `components/ItemsStep.tsx`, `components/SpacePlan.tsx`, `components/ItemScene.tsx`, `components/FitBadge.tsx`, `lib/fit.ts` |
 | 4 | Layout | Procedural 3D venue (three.js), live colours, capture views for the client. Not to scale | same file (LayoutStep), `components/VenueScene.tsx` |
@@ -59,6 +61,7 @@ protodrop/
 │       ├── share/[slug]/feedback/      C  POST the client's response
 │       ├── share/[slug]/models/[id]/   B  uploaded models a published page uses (GET, HEAD, PUT)
 │       ├── hi3d/                       B  Hi3D from the app: status, connect, callback, disconnect, quote, generate, task/[id], task/[id]/model
+│       ├── library/                    B  owner-scoped event templates: list, templates/[id]
 │       ├── models/route.ts             B  lists the built-in GLBs in public/models
 │       └── render/route.ts             B  AI concept endpoint, returns 501 until set up
 ├── components/
@@ -69,10 +72,12 @@ protodrop/
 │   ├── AssetPicker.tsx, AssetThumb.tsx B  choose or add a photo or model from the asset library
 │   ├── ShareSync.tsx                   C  publishes and pulls responses while the workspace is open
 │   ├── ItemScene.tsx                   B  the space and its items in 3D, to scale: GLB loading, drag, tint
-│   ├── venue-kit-3d.ts                 B  draws a venue kit: the hall with photo crops, or the garden
+│   ├── venue-kit-3d.ts                 B  draws a venue kit: the hall modelled in 3D, or the garden
 │   ├── ModelCheck.tsx                  B  model preview and size test on the item page
-│   ├── Hi3dConnect.tsx                 B  Hi3D connection card on the Assets page
+│   ├── Hi3dConnect.tsx                 B  Admin-only Hi3D OAuth connection card on `/admin/hi3d`
+│   ├── Templates.tsx                   B  "Save as template" on an event, and the template list on the Events page
 │   ├── Hi3dMakeModel.tsx               B  "Make 3D model with Hi3D" on the item page: up to 4 pictures, video frames, description
+│   ├── RoomFromPhotos.tsx              B  "Build from photos" on the brief: a photo per wall, drag its corners, build the venue
 │   ├── VenueScene.tsx                  B  procedural 3D venue (step 4, not to scale)
 │   └── Stepper.tsx, Sidebar.tsx, TopBar.tsx, EventCards.tsx, PaletteEditor.tsx, Segmented.tsx
 ├── lib/
@@ -82,10 +87,14 @@ protodrop/
 │   ├── venue-kit.ts                    B  venue kits: hall pieces and garden layout for a measured space
 │   ├── venue-model.ts                  B  venue as one GLB: scale to width, size report, wall sides, areas (no three.js)
 │   ├── venue-load.ts                   B  reads a loaded venue's parts and fits it (browser)
+│   ├── room-from-photos.ts             B  venue from wall photos in code: room plan, perspective straightening (no three.js)
+│   ├── room-build.ts                   B  straightens the photos and exports the room as a GLB (browser)
 │   ├── video-frames.ts                 B  picks sharp, different frames from a video for Hi3D
 │   ├── glb.ts                          B  shared GLB loader and cache (paths and asset references)
 │   ├── assets.ts                       B  asset rules: references, upload limits, which items use a model
-│   ├── asset-store.ts                  B  asset library in the browser (IndexedDB)
+│   ├── asset-store.ts                  B  owner-scoped private asset client (`/api/assets*`, Private Blob signed URLs) & templates
+│   ├── library.ts                      B  event template & library rules (no network)
+│   ├── library-client.ts, templates-client.ts B  authenticated browser calls to /api/library; save and start templates
 │   ├── model-thumb.ts                  B  one still picture of a GLB for the library
 │   ├── hi3d/core.ts                    B  Hi3D reply reading, admin-key check, model settings (no network)
 │   ├── hi3d/server.ts                  B  Hi3D sign-in (OAuth), MCP tool calls, quote cap, download and shrink
@@ -101,15 +110,17 @@ protodrop/
 │   ├── share-server.ts                 C  client pages: Neon when DATABASE_URL is set, else server memory
 │   ├── server/db.ts, kv.ts, files.ts      Neon tables, small saved values, files (Blob or .data)
 │   ├── server/model-shrink.ts          B  shrinks a Hi3D GLB inside the server (glTF Transform, Meshopt, WebP)
+│   ├── server/library-store.ts         B  owner-scoped event templates store: Neon `pd_library_templates` or `.data/library.json`
+│   ├── server/library-http.ts          B  session-authenticated route helpers for `/api/library`
 │   ├── share-client.ts                 C  publish, sync, send responses
 │   ├── image.ts                           photo resize before saving
 │   └── styles.ts                          brand name, style presets, template concept
 ├── public/models/                      B  shrunk Hi3D GLBs (pelamin-set.glb) and the sample hall (sample-hall.glb)
-├── public/venues/                      B  photo crops for the venue kits
+├── public/venues/                      B  photo crops for the venue kits (kept; the hall no longer uses them)
 ├── docs/hi3d-proof/                    B  input, settings, task ID and credits for every model
 ├── scripts/shrink-model.mjs            B  shrinks a Hi3D GLB for the web (glTF Transform through npx)
 ├── scene-editor/                       B  Jinyang's standalone 360° scene editor (Python server, raw WebGL); its viewer logic is ported into the app
-├── tests/                              C/B fit, quote, messages, seed, items, share store, model size, venue kit, venue model, video frames, assets, hi3d, storage
+├── tests/                              C/B fit, quote, messages, seed, items, share store, model size, venue kit, venue model, video frames, assets, hi3d, storage, room from photos, library
 ├── vitest.config.mts
 └── package.json
 ```
@@ -133,8 +144,9 @@ Not built in part B yet: overlap checks between items, and splitting a fused Hi3
 | Planner data | Browser localStorage with seed data | Used. Supabase on hold |
 | Client pages | Neon Postgres when `DATABASE_URL` is set, else the app server's memory; their 3D models in Vercel Blob (or the `.data` folder on a laptop) | Neon used locally; Blob not tried yet |
 | 3D generation | Hi3D's official MCP called by the app server with the planner's own sign-in (personal credits), shrunk with glTF Transform (Meshopt, WebP) | Built. Not yet run for a real model from the app |
-| Tests | Vitest | 93 tests |
-| Hosting | Vercel (Hobby, free for non-commercial use) with Neon and Vercel Blob | Ready, not deployed yet |
+| Event templates | Per-user reusable event templates in Neon (`pd_library_templates`) or `.data/library.json` | Built and tested |
+| Tests | Vitest | 136 tests |
+| Hosting | Vercel (Hobby, free for non-commercial use) with Neon and Vercel Blob | Deployed at protodrop.vercel.app from `main` |
 
 Cost: the local demo costs RM0 apart from Hi3D credits. Photos are resized to at most 900 px before saving so the browser store does not fill up.
 
@@ -160,9 +172,9 @@ To demo the client link on a phone, run the app on a laptop, open the event's st
 
 ## Authentication, Roles & Per-User Credits
 
-Starsight uses passwordless **Continue with Google** (OpenID Connect via `openid-client` with PKCE `S256`, `state`, `nonce`, verified `email_verified === true` ID tokens, and `jose`-signed HttpOnly cookies backed by revocable Neon `pd_sessions`).
+StarSight uses passwordless **Continue with Google** (OpenID Connect via `openid-client` with PKCE `S256`, `state`, `nonce`, verified `email_verified === true` ID tokens, and `jose`-signed HttpOnly cookies backed by revocable Neon `pd_sessions`).
 
-- **Roles & status:** Every first-time verified Google user is created as `planner` (`status: active`) with a private synced workspace and a **0-credit** internal Starsight generation allocation until an admin grants a demo budget.
+- **Roles & status:** Every first-time verified Google user is created as `planner` (`status: active`) with a private synced workspace and a **0-credit** internal StarSight generation allocation until an admin grants a demo budget.
 - **Initial admin bootstrap (server-only):** Configure `PROTODROP_BOOTSTRAP_ADMIN_EMAIL` and/or `PROTODROP_BOOTSTRAP_ADMIN_GOOGLE_SUB` on the server (never hard-coded in source, never client-assignable; existing env var and `pd_*` table names are preserved for compatibility). When zero active admins exist in the database, the first matching verified Google sign-in becomes the initial `admin`.
 - **Enforcement:** Next.js 16 `proxy.ts` redirects unauthenticated visitors to `/login`, while Server Component layouts/pages and every API route enforce live DB sessions, active status, role (`admin` vs `planner`), and resource ownership. Suspending a user immediately revokes all active sessions; the server prevents demoting or suspending the last active admin.
 - **Guest links preserved:** `/e/[slug]` remains publicly readable without sign-in, serving only explicitly published proposal snapshots and published 3D models. Guest Approve / Request changes responses are scoped to the specific published proposal revision (`409 stale_revision` if the planner republished while the guest was viewing).
@@ -181,11 +193,11 @@ Starsight uses passwordless **Continue with Google** (OpenID Connect via `openid
 
 The item page has **Make 3D model with Hi3D**: up to four pictures (front, back, left, right, or sharp frames picked from a walk-around video) plus an optional décor description go to Hi3D for a free live quote, the planner confirms the quoted price, and the finished model is shrunk into their private Assets and set on the item for vendor review.
 
-**Demo MCP vs commercial API distinction:** Starsight allocations are **internal generation quotas** (no credit sales, payments, or rollover in this release). In demo mode, an admin connects their Hi3D MCP account (`https://agent.hi3d.ai/mcp`) on `/admin/hi3d` and grants demo budgets to planners on `/admin/users`. Because personal Hi3D credits are non-transferable, any public paid multi-tenant launch requires a separately authorized Hi3D commercial API or commercial agreement.
+**Demo MCP vs commercial API distinction:** StarSight allocations are **internal generation quotas** (no credit sales, payments, or rollover in this release). In demo mode, an admin connects their Hi3D MCP account (`https://agent.hi3d.ai/mcp`) on `/admin/hi3d` and grants demo budgets to planners on `/admin/users`. Because personal Hi3D credits are non-transferable, any public paid multi-tenant launch requires a separately authorized Hi3D commercial API or commercial agreement.
 
 **Admin-only OAuth & token security:**
 
-- Only active admins can open `/admin/users` or `/admin/hi3d`, connect/disconnect Hi3D MCP, reconcile ambiguous jobs, or view the Hi3D provider account balance (`/api/admin/hi3d/status`). Planners only see their own Starsight credit balance and history (`/credits`).
+- Only active admins can open `/admin/users` or `/admin/hi3d`, connect/disconnect Hi3D MCP, reconcile ambiguous jobs, or view the Hi3D provider account balance (`/api/admin/hi3d/status`). Planners only see their own StarSight credit balance and history (`/credits`).
 - The old shared `HI3D_ADMIN_KEY` browser key and `x-hi3d-key` header have been removed completely. Hi3D OAuth `state` is bound server-side to the initiating admin and consumed once atomically before token exchange.
 - Provider tokens stay encrypted server-side (AES-256-GCM using `HI3D_SECRET`, falling back to `SESSION_SECRET`). Existing encrypted `hi3d:connection` records written with the legacy `HI3D_ADMIN_KEY` remain safely decryptable if `HI3D_ADMIN_KEY` is kept temporarily on the server during migration (never accepted for HTTP auth) and transparently re-encrypt under `HI3D_SECRET`. **When a reconnect is required:** if both `HI3D_SECRET` and the old `HI3D_ADMIN_KEY` are removed or rotated before re-encrypting, the saved ciphertext can no longer be decrypted and an admin must click **Connect Hi3D** once on `/admin/hi3d`.
 
@@ -201,7 +213,7 @@ Vercel's functions keep no memory or files between requests, so durable state mo
 
 | What | Laptop (no settings) | Vercel |
 |---|---|---|
-| Users, sessions, events, items, assets metadata, quotas & ledger | `.data/state.json` | Neon Postgres (`pd_users`, `pd_sessions`, `pd_events`, `pd_items`, `pd_assets`, `pd_credit_accounts`, `pd_hi3d_quotes`, `pd_hi3d_jobs`, `pd_credit_ledger`) |
+| Users, sessions, events, items, assets metadata, templates, quotas & ledger | `.data/state.json` & `.data/library.json` | Neon Postgres (`pd_users`, `pd_sessions`, `pd_events`, `pd_items`, `pd_assets`, `pd_library_templates`, `pd_credit_accounts`, `pd_hi3d_quotes`, `pd_hi3d_jobs`, `pd_credit_ledger`) |
 | Private asset binaries & Hi3D generated models | `.data/private-files/` | Private Vercel Blob (`PRIVATE_BLOB_READ_WRITE_TOKEN`, `access: "private"`) or Neon `pd_private_blobs` |
 | Published guest proposals & revision-scoped feedback | Server memory | Neon Postgres (`pd_shares`, `pd_share_feedback`) |
 | Explicitly published guest 3D models | Server memory / `.data/files/` | Public Vercel Blob (`BLOB_READ_WRITE_TOKEN`, `share-models/<slug>/<id>.glb` only) |
@@ -229,6 +241,13 @@ Before, every new item meant uploading its photo again, and a 3D model had to be
 - **Where files live:** the browser's IndexedDB, which holds far more than localStorage, so a few-MB model fits. Nothing is uploaded until a client link uses it. Then, after publishing, the planner's browser sends each uploaded model the page uses to the app server (`/api/share/<slug>/models/<id>`), and the client's phone loads it from there. The server only takes a model the page's items point at, and only if the bytes hash to its id.
 - **Limits:** photos up to 8 MB before resizing; models up to 50 MB, with a warning above 8 MB (shrink them with `npm run shrink-model`); a model in use cannot be deleted until its items point elsewhere.
 
+## Event templates & synced assets
+
+Signed-in planners automatically sync their private assets and reusable event templates across devices without any shared studio key:
+
+- **Private assets:** Photos and 3D models are stored privately per user via `/api/assets*` (Vercel Private Blob with narrowly scoped `allowOverwrite: false` signed URLs on Vercel, or Neon / local `.data/private-files`). Only 3D models explicitly referenced by a published proposal ever enter public share storage.
+- **Templates:** "Save as template" on an event keeps its space, layout, colours, budget lines, concept, and the items it places (leaving out couple, date, budget, notes, reference photo, client link, and responses). "Start an event" on the Events page makes a new event from it and adds any missing items. Templates are stored strictly per authenticated user in Neon `pd_library_templates` (or `.data/library.json` locally), up to 3.5 MB each and 200 per account.
+
 ## A venue from one photo
 
 One photo of a hall, given to Hi3D whole, came back as a single fused mesh: no real scale, a bumpy floor, a stray wall across the middle (`docs/hi3d-proof/` has the notes). Nothing can be measured against that. So a venue is drawn in code at the measured size, and the photo only gives it its look. This costs no Hi3D credits.
@@ -237,7 +256,7 @@ One photo of a hall, given to Hi3D whole, came back as a single fused mesh: no r
 
 1. The photo is split into its pieces: the stage end wall, a window, a roof truss.
 2. The floor, walls, roof and trusses are plain shapes at the measured size (`lib/venue-kit.ts`, drawn by `components/venue-kit-3d.ts`). The stage end closes the back wall to wall, a truss sits between every pair of bays, a window in every bay. Walls and roof face inwards only, so the overview looks into the hall and the eye-level view stands inside it.
-3. Crops of the photo (`public/venues/village-hall/`) give the stage end and the windows their real look. The colours of the walls, floor and roof were picked from the photo, and the crops were toned to match. Strip lights, a noticeboard, a side door and a heater are drawn as shapes.
+3. The stage end and the windows are modelled in 3D from the photo, so they keep their depth from any angle: a stage set back 3 m behind the end wall with a timber floor, a timber frame round the opening, red velvet curtains as folded fabric (slightly parted), a panelled door either side with an exit sign above, and speaker boxes angled at the room. Each window is a white two-pane sash set into an opening in the left wall, with a reveal, a window board, daylight behind the glass and patterned curtains on a brass rod. Sizes follow the photo's proportions at the typed width; doors, stage height and signs use standard sizes. The colours were picked from the photo. Strip lights, a bar of stage lamps, a noticeboard, a side door and a heater are drawn as shapes. No photo is pasted on, so nothing looks like a poster up close.
 
 The badminton court on the floor is drawn at its real size (13.40 × 6.10 m), which is also how the hall's starting size was estimated from the photo. Nothing in the kit stands on the floor, so the fit check is unchanged: items are checked against the typed width, depth and clear height under the roof beams. If a piece is given a Hi3D model later (`modelUrl` in the kit), the model replaces its shapes.
 
@@ -251,20 +270,38 @@ From Jinyang's scene editor (`scene-editor/`, merged with his commits). Pick **V
 - **Cutaway:** parts named `Front wall …`, `Rear wall …`, `Left wall …`, `Right wall …` and `Roof …` (his naming) hide when the camera is outside that wall or above the walls, so the overview looks into the venue like a doll's house and the eye-level view sees through the near wall. Unnamed parts set in a wall (windows, drapes) go with that wall, and unnamed parts above the walls (trusses, lights) go with the roof. A model in one piece (a scan, a Hi3D venue) has nothing to hide and shows whole. Tick off **Cutaway** to see it all.
 - **Areas:** parts named floor, ground, stage, platform, deck, lawn or grass, flat and at least 45 cm each way, become areas to place items on. The widest part sets an area's height (so a speaker hung on the stage wall does not lift the stage), the floor is pulled in from the walls and stops at a stage that runs across one end. With no named ground, most of the room is used, as in his editor. In step 3, **Place on** picks the area new items go on, **Move selected here** moves the selected item, items stand on their area's top and stay on it when dragged.
 - **Client page:** the venue model is sent with the proposal like the items' models, and only a built-in file or an uploaded asset is accepted.
-- **Not ported:** his photo-to-scene step (`Scene Builder - Photos to 3D.html`, `visual_layout.py`) needs a Codex CLI signed in on the same computer, so it stays a local tool. His scale handle is left out because item sizes are the vendor's measured sizes.
+- **Replaced:** his photo-to-scene step (`Scene Builder - Photos to 3D.html`, `visual_layout.py`) sends the photos to a vision model through a signed-in Codex CLI. The app does the same job in code instead (next section). His scale handle is left out because item sizes are the vendor's measured sizes.
+
+## A venue from wall photos
+
+Under **Venue model (GLB)**, **Build from photos** builds the venue in the browser, with no AI call, no upload and no credits. The same photos and corners always give the same model.
+
+1. Type the measured width, depth and height above (at least 2 × 2 m and 1.5 m high).
+2. Add one photo per wall, taken standing in the hall: the far wall (the stage end), the entrance wall, and the left and right walls as seen from the entrance. A wall with no photo takes the mean colour of the others.
+3. Drag the two amber dots to where the wall meets the floor and the two blue dots to where it meets the ceiling. A corner the photo cuts off can sit just past its edge, and the arrow keys nudge a selected dot. Beside the photo, the wall is shown straightened at its real shape.
+4. Choose whether there is a stage across the far wall, and its depth and height (50 cm deep at least, 10 to 150 cm high).
+5. **Build the venue** saves a GLB to Assets (about 250 KB with three photos) and uses it as the venue model.
+
+How it works (`lib/room-from-photos.ts`, tested in `tests/room-from-photos.test.ts`):
+
+- **Room:** a floor, four 10 cm walls standing inside the measured size, a ceiling and the stage, named as in his editor (`Front wall`, `Rear wall`, `Left wall`, `Right wall`, `Roof ceiling`, `Floor boards`, `Stage platform`). The cutaway, the areas (floor stopping at the stage) and the size report above then work unchanged, and the model is exactly the typed size.
+- **Straightening:** the four dots fix a perspective map (homography) from the wall's rectangle to the photo. Each pixel of the wall picture is read from the photo through that map with bilinear smoothing, at up to 1536 px on the long side, and laid as a JPEG on the inside of the wall.
+- **Colours:** each wall's colour is its photo's mean inside the dots. Floor and ceiling colours come from just below the floor line and just above the ceiling line.
+- Photos and corners stay while the page is open, so moving between steps keeps them. The built GLB is what lasts.
 
 ## Known limits
 
 - Without `DATABASE_URL`, client pages live in server memory and workspace/quota state lives in `.data/state.json`. With `DATABASE_URL`, all user/workspace/quota/share state persists in Neon Postgres across devices.
 - Live Google sign-in requires external Google Cloud OAuth credentials (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) and callback registration (`/api/auth/google/callback`).
-- The demo uses an admin-configured Hi3D MCP account with internal Starsight quotas (no credit sales, payments, or rollover). A public paid multi-tenant launch requires a separately authorized Hi3D commercial API or agreement because personal Hi3D credits are non-transferable.
+- The demo uses an admin-configured Hi3D MCP account with internal StarSight quotas (no credit sales, payments, or rollover). A public paid multi-tenant launch requires a separately authorized Hi3D commercial API or agreement because personal Hi3D credits are non-transferable.
 - The WhatsApp link (`wa.me`) and the Bahasa Melayu and 中文 wording are not checked yet.
 - The 3D venue in step 4 is procedural and not to scale. The top view and the 3D view in step 3 are to scale.
 - The 3D view shows one unit of each placement, and does not check whether items overlap.
 - On a venue model, the fit badge checks the typed space, not the area: an item deeper than the stage is centred on it and shows as outside the space.
+- A venue from wall photos is a box: walls are flat pictures, so doors, windows and a stage recess have no depth, and the floor is one colour. A slanted roof, columns or an L-shaped hall are not modelled. A photo that shows only part of a wall is stretched over the whole wall. Wall photos are not saved after a reload.
 - Only the pelamin has a Hi3D model, made from a simulated picture. Hi3D returns a whole set as one mesh, so its parts cannot be moved separately.
 - Tint recolours the whole model: shading comes from the model, colour from the tint.
-- The village hall's sizes are estimated from the court lines in one photo, and the garden's from one photo by eye, not measured on site. The photo crops are flat: the stage and its curtains have no depth up close.
+- The village hall's sizes are estimated from the court lines in one photo, and the garden's from one photo by eye, not measured on site. The hall's pieces are modelled by eye from that photo: the curtain folds, door panels and window pattern are close, not exact copies.
 - Hi3D from the app is built and tested with mocked provider responses and guards; live generation requires an admin to connect Hi3D on `/admin/hi3d`.
 - All seed vendors, items and prices are made up.
 

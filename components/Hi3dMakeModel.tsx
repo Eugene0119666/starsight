@@ -38,7 +38,7 @@ type View =
 /**
  * "Make 3D model" on an item page:
  * - Fetches Hi3D's live free quote bound to the signed-in planner.
- * - Shows the live price, per-job cap, and the planner's own Starsight available quota (never provider balance).
+ * - Shows the live price, per-job cap, and the planner's own StarSight available quota (never provider balance).
  * - Requires explicit user confirmation before atomically reserving internal credits and submitting once.
  * - Resumes active jobs from the server (`/api/hi3d/jobs`) across reloads and devices.
  */
@@ -95,7 +95,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
       if (t.userCredits) setUserCredits(t.userCredits);
       if (t.state === "failed") {
         void refreshCredits();
-        const extra = t.refunded ? " Your Starsight credits were automatically refunded." : " If Hi3D refunded this run, an admin can reconcile it.";
+        const extra = t.refunded ? " Your StarSight credits were automatically refunded." : " If Hi3D refunded this run, an admin can reconcile it.";
         return setView({ s: "failed", message: `Hi3D could not make this model${t.message ? `: ${t.message}` : "."}${extra}` });
       }
       if (t.state === "done") break;
@@ -243,7 +243,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
         </Link>
       </div>
       <p className="mt-0.5 text-xs text-muted">
-        From up to {MAX_REFERENCES} pictures. Live price from Hi3D is checked against your internal Starsight demo quota before anything is reserved.
+        From up to {MAX_REFERENCES} pictures. Live price from Hi3D is checked against your internal StarSight demo quota before anything is reserved.
       </p>
 
       {view.s === "checking" && <p className="mt-3 text-sm text-muted">Checking Hi3D…</p>}
@@ -424,7 +424,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
             <div className="h-full rounded-full bg-forest transition-all" style={{ width: `${Math.max(5, view.progress ?? 5)}%` }} />
           </div>
           <p className="mt-2 text-xs text-muted">
-            Usually a few minutes. {view.credits} internal Starsight credits settled. You can leave this page or switch devices and resume later.
+            Usually a few minutes. {view.credits} internal StarSight credits settled. You can leave this page or switch devices and resume later.
           </p>
         </div>
       )}
@@ -454,12 +454,12 @@ function Quote({ q, busy, onConfirm, onCancel }: { q: Hi3dQuote; busy: boolean; 
         <span className="text-muted"> · your available quota: {q.userCredits.available}</span>.
       </p>
       <p className="mt-1 text-xs text-muted">
-        Hi3D v3.0, textured, private. Credits are reserved from your internal Starsight demo quota before submitting and settled once Hi3D accepts the job.
+        Hi3D v3.0, textured, private. Credits are reserved from your internal StarSight demo quota before submitting and settled once Hi3D accepts the job.
       </p>
       {overCap && <p className="mt-2 text-xs text-red-400">Above this app’s {q.maxCredits}-credit per-job cap, so it cannot be started from here.</p>}
       {short && !overCap && (
         <p className="mt-2 text-xs text-red-400">
-          Not enough Starsight credits available (need {q.credits}, have {q.userCredits.available}). Ask an admin to grant a demo budget.
+          Not enough StarSight credits available (need {q.credits}, have {q.userCredits.available}). Ask an admin to grant a demo budget.
         </p>
       )}
       <div className="mt-3 flex gap-2">

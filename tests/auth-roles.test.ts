@@ -293,9 +293,9 @@ describe("auth, bootstrap admin, roles, suspension, and admin-only Hi3D OAuth", 
     expect(plannerCb.status).toBe(307);
     expect(plannerCb.headers.get("location")).toContain("admin_required");
 
-    // Admin 1 begins sign-in; new Hi3D OAuth client registers as "Starsight"; Admin 2 cannot complete Admin 1's state
+    // Admin 1 begins sign-in; new Hi3D OAuth client registers as "StarSight"; Admin 2 cannot complete Admin 1's state
     const { state: sForWrongAdmin } = await beginSignIn("http://localhost/api/hi3d/callback", admin1.id);
-    expect(registeredClientName).toBe("Starsight");
+    expect(registeredClientName).toBe("StarSight");
     await expect(finishSignIn("code_1", sForWrongAdmin, admin2.id)).rejects.toThrow("different admin");
     // Replaying the same state even as Admin 1 fails because it was already consumed once
     await expect(finishSignIn("code_1", sForWrongAdmin, admin1.id)).rejects.toThrow("expired or was already used");

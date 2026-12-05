@@ -25,6 +25,8 @@ export interface Asset {
   thumb: string | null;
   /** Shipped with the app in public/models: cannot be renamed or deleted here. */
   builtIn: boolean;
+  /** Browser only: also saved in the studio library (lib/library.ts), so a laptop that lacks it fetches it from there. */
+  synced?: boolean;
 }
 
 export const ASSET_ID_RE = /^a-[0-9a-f]{16}$/;

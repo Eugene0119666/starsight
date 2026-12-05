@@ -6,7 +6,7 @@ import { plannerConnectionStatus } from "@/lib/hi3d/server";
 /**
  * GET /api/hi3d/status
  * Planner-safe availability check: returns whether Hi3D is connected, the per-job credit cap,
- * and this user's own Starsight quota balance. NEVER returns Hi3D's provider account balance.
+ * and this user's own StarSight quota balance. NEVER returns Hi3D's provider account balance.
  */
 export async function GET(req: Request) {
   return guardedUser(req, async (user) => {

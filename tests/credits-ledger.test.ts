@@ -32,7 +32,7 @@ function reqWithCookie(url: string, cookieValue: string, init?: { method?: strin
   return new NextRequest(url, { method: init?.method, body: init?.body, headers });
 }
 
-describe("Starsight quota ledger, concurrency, idempotency, failure release, and admin reconciliation", () => {
+describe("StarSight quota ledger, concurrency, idempotency, failure release, and admin reconciliation", () => {
   beforeEach(async () => {
     await resetLocalStateForTests();
     resetHi3dRuntimeForTests();
@@ -145,10 +145,10 @@ describe("Starsight quota ledger, concurrency, idempotency, failure release, and
     const rejected = raceResults.filter((r) => r.status === "rejected");
     expect(succeeded).toHaveLength(1);
     expect(rejected).toHaveLength(1);
-    expect(BRAND).toBe("Starsight");
+    expect(BRAND).toBe("StarSight");
     expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
       code: "insufficient_credits",
-      message: expect.stringContaining("Starsight credits"),
+      message: expect.stringContaining("StarSight credits"),
     });
     expect(providerCalls).toBe(1);
     expect(await getCreditSummary(planner.id)).toMatchObject({ allowance: 60, reserved: 0, used: 45, available: 15 });

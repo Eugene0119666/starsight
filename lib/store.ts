@@ -183,6 +183,18 @@ export function duplicateEvent(id: string): WeddingEvent | null {
   return copy;
 }
 
+/** A new event made from a saved template, with any missing items persisted to the signed-in user's workspace. */
+export function addEvent(make: (base: WeddingEvent, items: Item[]) => { event: WeddingEvent; missingItems: Item[] }): WeddingEvent {
+  const now = Date.now();
+  const { event, missingItems } = make(baseEvent({ id: newId("e"), style: "malay", createdAt: now, updatedAt: now }), cache.items);
+  const have = new Set(cache.items.map((i) => i.id));
+  const addedItems = missingItems.filter((i) => !have.has(i.id));
+  setCache({ ...cache, events: [event, ...cache.events], items: [...addedItems, ...cache.items] });
+  for (const it of addedItems) void persistItem(it);
+  scheduleEventPersist(event, true);
+  return event;
+}
+
 export function deleteEvent(id: string) {
   const t = eventTimers.get(id);
   if (t) clearTimeout(t);
