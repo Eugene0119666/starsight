@@ -24,6 +24,8 @@ const SEND_PX = 1280;
 
 interface Reply {
   plan: ScenePlan;
+  /** Parts left out because they could not be drawn. */
+  dropped?: number;
   model: string;
   usage: { input: number; output: number };
   costUsd: number | null;
@@ -36,6 +38,14 @@ interface Draft {
   version: number;
 }
 const drafts = new Map<string, Draft>();
+
+/** Cut a name at a word boundary so it fits, with an ellipsis. */
+function shorten(s: string, max: number): string {
+  if (s.length <= max) return s;
+  const cut = s.slice(0, max - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s(,:;-]+$/, "")}…`;
+}
 
 export function SceneFromPhotos({ draftKey, sp, name, onBuilt, onClose }: { draftKey: string; sp: Space; name: string; onBuilt: (ref: string) => void; onClose: () => void }) {
   const [draft] = useState<Draft>(() => drafts.get(draftKey) ?? { photos: {}, notes: "", last: null, version: 0 });
@@ -84,7 +94,7 @@ export function SceneFromPhotos({ draftKey, sp, name, onBuilt, onClose }: { draf
       const glb = await buildSceneGlb(json.plan);
       const next = version + 1;
       const tag = next > 1 ? `Venue (Claude vision) v${next}` : "Venue (Claude vision)";
-      const title = name.trim() ? `${tag}: ${name.trim()}`.slice(0, 58) : tag;
+      const title = name.trim() ? shorten(`${tag}: ${name.trim()}`, 58) : tag;
       const { asset } = await addFile(new File([glb], `${title}.glb`, { type: "model/gltf-binary" }));
       onBuilt(modelRefOf(asset));
       setLast(json.plan);
@@ -93,7 +103,7 @@ export function SceneFromPhotos({ draftKey, sp, name, onBuilt, onClose }: { draf
       const cost = json.costUsd === null ? "" : `, about US$${json.costUsd.toFixed(3)}`;
       setNote({
         ok: true,
-        text: `${revise ? "Changed" : "Built"} from ${json.plan.parts.length} parts and saved to Assets as “${asset.name}”; earlier versions stay in Assets. Read by ${json.model}: ${json.usage.input.toLocaleString()} tokens in, ${json.usage.output.toLocaleString()} out${cost}.`,
+        text: `${revise ? "Changed" : "Built"} from ${json.plan.parts.length} parts${json.dropped ? ` (${json.dropped} broken ${json.dropped === 1 ? "part" : "parts"} left out)` : ""} and saved to Assets as “${asset.name}”; earlier versions stay in Assets. Read by ${json.model}: ${json.usage.input.toLocaleString()} tokens in, ${json.usage.output.toLocaleString()} out${cost}.`,
       });
     } catch (e) {
       setNote({ ok: false, text: e instanceof AssetError || e instanceof Error ? e.message : "The venue could not be built." });

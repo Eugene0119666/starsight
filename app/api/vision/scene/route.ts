@@ -45,8 +45,9 @@ export async function POST(req: Request) {
     if (!plan.success) return fail(502, "bad_reply", "Claude's answer could not be read as a venue.");
     const checked = checkPlan(plan.data);
     if (!checked.ok) return fail(502, "bad_reply", checked.error);
+    if (checked.dropped.length) console.warn("vision: left out", checked.dropped.join("; "));
     const usage = { input: message.usage.input_tokens, output: message.usage.output_tokens };
-    return NextResponse.json({ plan: checked.plan, model: message.model, usage, costUsd: visionCost(model, usage) }, { headers: noStore });
+    return NextResponse.json({ plan: checked.plan, dropped: checked.dropped.length, model: message.model, usage, costUsd: visionCost(model, usage) }, { headers: noStore });
   } catch (e) {
     return claudeFail(e, "vision");
   }

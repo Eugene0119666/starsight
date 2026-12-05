@@ -88,15 +88,24 @@ describe("checkPlan", () => {
     if (c.ok) expect(c.plan.parts[0].color).toBe("#9a9a9a");
   });
 
-  it("refuses bad sizes, too few parts, broken vectors and impossible part sizes", () => {
+  it("refuses bad venue sizes and too few parts", () => {
     expect(checkPlan({ ...plan(), width: 0.2 }).ok).toBe(false);
     expect(checkPlan(plan([part("Floor")])).ok).toBe(false);
-    const broken = plan();
-    broken.parts[1] = part("Front wall", { position: [0, 1] });
-    expect(checkPlan(broken).ok).toBe(false);
-    const huge = plan();
-    huge.parts[2] = part("Rear wall", { size: [1, 1, 400] });
-    expect(checkPlan(huge).ok).toBe(false);
+  });
+
+  it("leaves out a part with a broken vector, a far place or an impossible size, and keeps the rest", () => {
+    const p = plan([...plan().parts, part("Roof panel left", { rotation: [0, 30] }), part("Lamp", { position: [0, 900, 0] }), part("Curtain", { size: [1, 1, 400] })]);
+    const c = checkPlan(p);
+    expect(c.ok).toBe(true);
+    if (!c.ok) return;
+    expect(c.plan.parts.map((x) => x.name)).toEqual(["Floor", "Front wall", "Rear wall", "Left wall", "Right wall", "Roof", "Stage"]);
+    expect(c.dropped).toEqual(["Roof panel left (a broken position, size or turn)", "Lamp (a place far outside the venue)", "Curtain (an impossible size)"]);
+  });
+
+  it("fails when too few parts are left after the broken ones", () => {
+    const c = checkPlan(plan(["Floor", "Front wall", "Rear wall", "Left wall", "Right wall", "Roof", "Stage"].map((n, i) => part(n, i > 2 ? { size: [0, 1, 1] } : {}))));
+    expect(c.ok).toBe(false);
+    if (!c.ok) expect(c.error).toContain("4 broken");
   });
 
   it("keeps at most 140 parts", () => {
