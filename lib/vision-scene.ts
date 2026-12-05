@@ -63,7 +63,9 @@ fixtures and furniture. Include roughly 35-85 well-placed parts, depending on co
 XYZ. Each size is the full extent in XYZ. Rotations are degrees about XYZ. Use #RRGGBB colours sampled from the photos.
 Name structural groups starting with Floor, Front wall, Rear wall, Left wall, Right wall or Roof so the preview can cut
 them away; name a lawn "Lawn" and a stage "Stage". Keep the scene coherent when seen from all four sides. Do not use
-image planes or a preset room.
+image planes or a preset room. Every position, size and rotation is exactly three numbers. Rotations follow the right-hand
+rule: a pitched roof whose ridge runs along Z is two panels tilted in opposite directions, the left panel (x < 0) at
+rotation [0, 0, +a] and the right panel (x > 0) at [0, 0, -a], so their inner edges meet at the ridge.
 
 When the reference data includes your previous plan and a change request, return the complete revised plan: apply the
 change, and keep every part the change does not touch where it was, with the same name, size and colour.`;
@@ -149,23 +151,35 @@ export function visionUserContent(req: VisionRequest) {
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const finite3 = (v: number[]) => v.length === 3 && v.every((n) => Number.isFinite(n));
 
+/** Why a part cannot be drawn, or null when it can. */
+function partProblem(p: ScenePart): string | null {
+  if (!finite3(p.position) || !finite3(p.size) || !finite3(p.rotation)) return "a broken position, size or turn";
+  if (p.position.some((v) => Math.abs(v) > 720) || p.rotation.some((v) => Math.abs(v) > 720)) return "a place far outside the venue";
+  if (p.size.some((v) => v <= 0 || v > 150)) return "an impossible size";
+  return null;
+}
+
 /**
  * Check a plan before it is drawn, with the same limits as Jinyang's builder: sizes 1-100 m, 6-140 parts, every
- * vector three finite numbers, part sizes above 0 and at most 150 m, positions within 720. A colour that is not
- * #RRGGBB becomes grey instead of failing the whole plan. Unlike the editor, a missing roof or wall name is allowed,
- * since an outdoor venue has none; the preview then shows those parts whole.
+ * vector three finite numbers, part sizes above 0 and at most 150 m, positions within 720. A part that breaks them
+ * is left out (and listed in `dropped`) instead of failing the whole venue, since the schema cannot force three
+ * numbers per vector and one bad part in 40 should not cost the planner the read. A colour that is not #RRGGBB
+ * becomes grey. Unlike the editor, a missing roof or wall name is allowed, since an outdoor venue has none; the
+ * preview then shows those parts whole.
  */
-export function checkPlan(plan: ScenePlan): { ok: true; plan: ScenePlan } | { ok: false; error: string } {
+export function checkPlan(plan: ScenePlan): { ok: true; plan: ScenePlan; dropped: string[] } | { ok: false; error: string } {
   const dims = [plan.width, plan.length, plan.height];
   if (!dims.every((v) => Number.isFinite(v) && v >= 1 && v <= 100)) return { ok: false, error: "The venue sizes in the answer are not usable." };
-  if (plan.parts.length < VISION_LIMITS.minParts) return { ok: false, error: "The answer had too few parts to make a venue." };
-  const parts = plan.parts.slice(0, VISION_LIMITS.maxParts).map((p) => ({ ...p, name: p.name.slice(0, 90), color: HEX.test(p.color) ? p.color : "#9a9a9a" }));
-  for (const p of parts) {
-    if (!finite3(p.position) || !finite3(p.size) || !finite3(p.rotation)) return { ok: false, error: `Part "${p.name}" has a broken position, size or turn.` };
-    if (p.position.some((v) => Math.abs(v) > 720) || p.rotation.some((v) => Math.abs(v) > 720)) return { ok: false, error: `Part "${p.name}" is placed far outside the venue.` };
-    if (p.size.some((v) => v <= 0 || v > 150)) return { ok: false, error: `Part "${p.name}" has an impossible size.` };
+  const dropped: string[] = [];
+  const parts: ScenePart[] = [];
+  for (const raw of plan.parts.slice(0, VISION_LIMITS.maxParts)) {
+    const p = { ...raw, name: raw.name.slice(0, 90), color: HEX.test(raw.color) ? raw.color : "#9a9a9a" };
+    const problem = partProblem(p);
+    if (problem) dropped.push(`${p.name} (${problem})`);
+    else parts.push(p);
   }
-  return { ok: true, plan: { ...plan, parts } };
+  if (parts.length < VISION_LIMITS.minParts) return { ok: false, error: dropped.length ? `The answer had too few usable parts to make a venue (${dropped.length} broken).` : "The answer had too few parts to make a venue." };
+  return { ok: true, plan: { ...plan, parts }, dropped };
 }
 
 /** USD per million tokens (input, output), from https://platform.claude.com/docs/en/about-claude/pricing (6 Dec 2026). */
