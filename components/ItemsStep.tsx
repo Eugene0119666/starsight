@@ -7,15 +7,19 @@ import { ArrowRight, Box, Camera, Copy, MoveDown, Plus, RotateCw, Trash2 } from 
 import { FitBadge } from "@/components/FitBadge";
 import { ItemThumb, sizeText } from "@/components/ItemThumb";
 import { Segmented } from "@/components/Segmented";
-import type { ItemSceneHandle } from "@/components/ItemScene";
+import type { CameraView, ItemSceneHandle } from "@/components/ItemScene";
 import { checkFit, clampToSpace, footprint } from "@/lib/fit";
 import { fmtSen, itemQuote } from "@/lib/quote";
 import { newId } from "@/lib/seed";
 import type { Item, Placement, Rotation, WeddingEvent } from "@/lib/types";
-import { defaultPlatform, planSeating } from "@/lib/platform-seating";
+import { defaultPlatform } from "@/lib/platform-seating";
+import { GLBItemForm } from "@/components/GLBItemForm";
+import { createItem } from "@/lib/store";
+import { tablePlacements, tableSetItem } from "@/lib/table-sets";
 import { kitOf } from "@/lib/venue-kit";
 import { areaCentre, areaFor, clampToArea, venueModelOf, type Area, type VenueFit } from "@/lib/venue-model";
 
+const CATALOGUE_PREVIEW_COUNT = 6;
 const ROTATIONS: Rotation[] = [0, 90, 180, 270];
 
 // three.js loads only when the planner opens the 3D view
@@ -24,7 +28,7 @@ const ItemScene = dynamic(() => import("@/components/ItemScene"), {
   loading: () => <div className="flex h-full items-center justify-center text-sm text-muted">Loading 3D view…</div>,
 });
 
-type PlanView = "platform" | "3d";
+
 
 /** Step 3: choose vendor items for this event and place them in the space. Fit is checked in cm. */
 export function ItemsStep({
@@ -40,8 +44,11 @@ export function ItemsStep({
 }) {
   const [selected, setSelected] = useState<string | null>(ev.placements[0]?.id ?? null);
   const venueUrl = venueModelOf(ev.space);
-  const [view, setView] = useState<PlanView>("platform");
+  const [view, setView] = useState<CameraView>("platform");
   const [autoRotate, setAutoRotate] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [catalogueExpanded, setCatalogueExpanded] = useState(false);
+  const [captureNote, setCaptureNote] = useState("");
   const [areaKey, setAreaKey] = useState<string | null>(null);
   const venue = useVenueFit(venueUrl, ev.space.widthCm);
   const fit = venue?.fit ?? null;
@@ -49,14 +56,26 @@ export function ItemsStep({
   const area = fit ? areaFor(fit.areas, areaKey) : null;
   const scene = useRef<ItemSceneHandle>(null);
   const platform = area ?? defaultPlatform(ev.space, kitOf(ev.space)?.type === "garden");
-  const chairs = ev.layout.chairs ?? true;
-  const seatCount = chairs ? planSeating(platform, ev.guests, ev.layout.aisle).chairs.length : 0;
+  const tableItem = tableSetItem(ev.layout.tableShape);
+  const tables = tablePlacements(ev.layout, ev.guests, platform, tableItem);
+  const selectedTable = tables.find((entry) => entry.id === selected);
   const capture = () => {
-    const shot = scene.current?.capture();
-    if (shot) update({ shots: [...ev.shots, shot].slice(-6) });
+    try {
+      const shot = scene.current?.capture();
+      if (!shot || !shot.startsWith("data:image/")) {
+        setCaptureNote("The 3D view is still loading. Try again when it appears.");
+        return;
+      }
+      update({ shots: [...ev.shots, shot].slice(-6) });
+      setCaptureNote("View captured for client.");
+    } catch {
+      setCaptureNote("Could not capture this view.");
+    }
   };
   const byId = new Map(items.map((i) => [i.id, i]));
   const catalogue = items.filter((item) => item.modelUrl || item.status === "approved");
+  const visibleCatalogue = catalogueExpanded ? catalogue : catalogue.slice(0, CATALOGUE_PREVIEW_COUNT);
+  const moreItems = catalogue.length - CATALOGUE_PREVIEW_COUNT;
   const q = itemQuote(ev, items);
   const notFitting = ev.placements.filter((p) => {
     const it = byId.get(p.itemId);
@@ -71,6 +90,21 @@ export function ItemsStep({
     const inSpace = clampToSpace(it, ev.space, pos);
     const c = a ? clampToArea(footprint(it, pos.rotationDeg), a, inSpace) : inSpace;
     return { xCm: Math.round(c.xCm), zCm: Math.round(c.zCm) };
+  };
+  const changeTable = (id: string, values: Partial<Placement>) => {
+    update({ layout: { ...ev.layout, tablePlacements: tables.map((entry) => {
+      const next = entry.id === id ? { ...entry, ...values } : entry;
+      return { ...placeOn(tableItem, platform, next), rotationDeg: next.rotationDeg };
+    }) } });
+  };
+  const movePlacement = (id: string, xCm: number, zCm: number) => {
+    if (tables.some((entry) => entry.id === id)) changeTable(id, { xCm, zCm });
+    else patch(id, { xCm, zCm });
+  };
+  const rotatePlacement = (id: string) => {
+    const entry = tables.find((table) => table.id === id);
+    if (entry) changeTable(id, { rotationDeg: ROTATIONS[(ROTATIONS.indexOf(entry.rotationDeg) + 1) % 4] });
+    else byPlacement(rotate)(id);
   };
   const areaOf = (p: Placement) => (fit ? areaFor(fit.areas, p.area) : null);
 
@@ -135,9 +169,14 @@ export function ItemsStep({
       <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_300px]">
         <div className="min-w-0">
           <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <Segmented<PlanView> value={view} onChange={setView} options={[
+            <Segmented<CameraView> value={view} onChange={(choice) => {
+              setView(choice);
+              scene.current?.view(choice);
+            }} options={[
               { v: "platform", label: "3D floor" },
-              { v: "3d", label: "3D view" },
+              { v: "front", label: "3D view" },
+              { v: "eye", label: "Eye view" },
+              { v: "top", label: "Top view" },
             ]} />
             <label className="flex items-center gap-1.5 text-sm">
               <input type="checkbox" checked={autoRotate} onChange={(e) => setAutoRotate(e.target.checked)} /> Auto-rotate
@@ -147,10 +186,9 @@ export function ItemsStep({
             </button>
           </div>
           <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-canvas px-3 py-2 text-sm">
-            <label className="flex items-center gap-1.5"><input type="checkbox" checked={chairs} onChange={(e) => update({ layout: { ...ev.layout, chairs: e.target.checked } })} /> Chairs</label>
+            <span>{tables.length} table {tables.length === 1 ? "set" : "sets"} · {tableItem.name}</span>
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={ev.layout.aisle} onChange={(e) => update({ layout: { ...ev.layout, aisle: e.target.checked } })} /> Aisle</label>
-            <label className="flex items-center gap-2">Guests <input className="cell w-20" type="number" min={0} max={1000} value={ev.guests} onChange={(e) => update({ guests: int(e.target.value, 0, 1000, ev.guests) })} /></label>
-            {chairs && seatCount < ev.guests && <span className="text-xs text-muted">{seatCount} seats fit in this area</span>}
+
           </div>
           <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
             <span className="font-semibold">Platform</span>
@@ -169,22 +207,48 @@ export function ItemsStep({
             <ItemScene
               ref={scene}
               space={ev.space}
-              placements={ev.placements}
-              items={items}
+              placements={[...ev.placements, ...tables]}
+              items={[...items, tableItem]}
               selectedId={selected}
               onSelect={setSelected}
-              onMove={(id, xCm, zCm) => patch(id, { xCm, zCm })}
+              onMove={movePlacement}
               platformView={view === "platform"}
+              cameraView={view}
               activeArea={area?.key ?? null}
               autoRotate={autoRotate}
-              seating={{ guests: ev.guests, chairs, aisle: ev.layout.aisle }}
-              onRotate={byPlacement(rotate)}
-              onDuplicate={byPlacement(duplicate)}
-              onRemove={remove}
+              seating={{ guests: ev.guests, aisle: ev.layout.aisle }}
+              onRotate={rotatePlacement}
+              onDuplicate={selectedTable ? undefined : byPlacement(duplicate)}
+              onRemove={selectedTable ? undefined : remove}
             />
             <SelectedTag ev={ev} byId={byId} selected={selected} areaLabel={fit ? (p: Placement) => areaFor(fit.areas, p.area)?.label ?? null : null} />
           </div>
-          {ev.shots.length > 0 && <p className="mt-2 text-xs text-muted" role="status">{ev.shots.length} captured view{ev.shots.length === 1 ? "" : "s"} for client</p>}
+          {captureNote && <p className="mt-2 text-sm text-muted" role="status">{captureNote}</p>}
+          {ev.shots.length > 0 && (
+            <div aria-label="Captured client views" className="mt-2 flex gap-2 overflow-x-auto">
+              {ev.shots.map((shot, index) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img key={index} src={shot} alt={`Captured view ${index + 1}`} className="h-14 w-20 rounded border border-line object-cover" />
+              ))}
+            </div>
+          )}
+          {tables.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-end gap-2">
+              <label className="text-xs text-muted">Edit table set
+                <select className="cell ml-2" value={selectedTable?.id ?? ""} onChange={(e) => setSelected(e.target.value || null)}>
+                  <option value="">Choose a set</option>
+                  {tables.map((entry, i) => <option value={entry.id} key={entry.id}>Table set {i + 1}</option>)}
+                </select>
+              </label>
+              {selectedTable && (
+                <>
+                  <NumField label="Table across (cm)" value={selectedTable.xCm} onChange={(v) => changeTable(selectedTable.id, { xCm: int(v, -10000, 10000, selectedTable.xCm) })} />
+                  <NumField label="Table back (cm)" value={selectedTable.zCm} onChange={(v) => changeTable(selectedTable.id, { zCm: int(v, -10000, 10000, selectedTable.zCm) })} />
+                  <button type="button" className="btn-ghost text-xs" onClick={() => rotatePlacement(selectedTable.id)}>Rotate table set</button>
+                </>
+              )}
+            </div>
+          )}
 
           {ev.placements.length === 0 ? (
             <div className="mt-4 rounded-2xl border border-dashed border-line bg-sage-tint/50 p-6 text-center text-sm text-muted">Add items from the catalogue on the right.</div>
@@ -250,12 +314,19 @@ export function ItemsStep({
         <aside className="space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold">Catalogue</h3>
-            <Link href="/assets/new" className="inline-flex items-center gap-1 text-xs font-semibold text-forest hover:underline">
-              <Plus className="h-3.5 w-3.5" /> Add item
-            </Link>
+            <button type="button" className="text-xs font-semibold text-forest hover:underline" aria-expanded={creating} onClick={() => setCreating(!creating)}>
+              {creating ? "Close" : "Add item / Hi3D"}
+            </button>
           </div>
-          <div className="divide-y divide-line rounded-2xl border border-line">
-            {catalogue.map((it) => {
+          {creating && <div className="rounded-xl border border-line p-3">
+            <GLBItemForm showReferences referenceKey={`catalogue-${ev.id}`} onSave={(fields) => {
+              const item = createItem({ ...fields, note: "" });
+              add(item);
+              setCreating(false);
+            }} />
+          </div>}
+          <div id="catalogue-items" className="divide-y divide-line rounded-2xl border border-line">
+            {visibleCatalogue.map((it) => {
               const fitRes = checkFit(it, ev.space);
               return (
                 <div key={it.id} className="flex items-center gap-3 px-3 py-2.5">
@@ -275,6 +346,11 @@ export function ItemsStep({
             })}
             {catalogue.length === 0 && <div className="px-3 py-4 text-sm text-muted">No items to place yet.</div>}
           </div>
+          {moreItems > 0 && (
+            <button type="button" aria-expanded={catalogueExpanded} aria-controls="catalogue-items" className="btn-ghost w-full justify-center" onClick={() => setCatalogueExpanded((expanded) => !expanded)}>
+              {catalogueExpanded ? "Show less" : `Extend (+${moreItems})`}
+            </button>
+          )}
           <Link href="/assets" className="block text-xs font-semibold text-forest hover:underline">
             Open Assets →
           </Link>

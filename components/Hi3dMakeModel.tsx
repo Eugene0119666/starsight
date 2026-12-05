@@ -7,7 +7,7 @@ import { Hi3dCallError, hi3d, pendingFor, referencesForHi3d, setPending, type Hi
 import { MAX_PROMPT, MAX_REFERENCES, REFERENCE_VIEWS, decorPrompt } from "@/lib/hi3d/core";
 import { addFile, renameAsset } from "@/lib/asset-store";
 import { PHOTO_MAX_BYTES, PHOTO_TYPES, shrinkImage } from "@/lib/image";
-import { modelRefOf } from "@/lib/assets";
+import { modelRefOf, type Asset } from "@/lib/assets";
 import { captureFrame, suggestFrames } from "@/lib/video-frames";
 import type { Item } from "@/lib/types";
 
@@ -41,7 +41,11 @@ type View =
  * of the item, picked for sharpness and for showing different sides (from Jinyang's scene editor), and an optional
  * description that starts from a décor template.
  */
-export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRef: string) => void }) {
+export function Hi3dMakeModel({ item, onModel, venueInput }: {
+  item: Pick<Item, "id" | "name" | "photo" | "category" | "widthCm" | "depthCm" | "heightCm" | "colours">;
+  onModel: (modelRef: string, asset: Asset) => void;
+  venueInput?: { files: File[]; remark: string; onQuote: () => void };
+}) {
   const [view, setView] = useState<View>({ s: "checking" });
   const [pictures, setPictures] = useState<Picture[]>(() => (item.photo ? [{ id: pictureId(), src: item.photo, from: "photo" }] : []));
   const [prompt, setPrompt] = useState("");
@@ -60,7 +64,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
 
   const problem = (e: unknown) => {
     const err = e instanceof Hi3dCallError ? e : new Hi3dCallError(e instanceof Error ? e.message : "Something went wrong.", "server");
-    if (["off", "key", "not_connected"].includes(err.code)) setView({ s: "unavailable", message: err.code === "not_connected" ? "Connect Hi3D on the Assets page first." : err.message, toAssets: true });
+    if (["off", "key", "not_connected"].includes(err.code)) setView({ s: "unavailable", message: err.code === "not_connected" ? "Connect Hi3D in settings first." : err.message, toAssets: true });
     else setView({ s: "failed", message: err.message });
   };
 
@@ -86,9 +90,9 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
     const { asset } = await addFile(new File([blob], `${item.name}.glb`, { type: "model/gltf-binary" }));
     const name = `${item.name} (Hi3D)`.slice(0, 60);
     await renameAsset(asset.id, name);
-    setPending(item.id, null);
-    onModelRef.current(modelRefOf(asset));
     if (!live()) return;
+    setPending(item.id, null);
+    onModelRef.current(modelRefOf(asset), { ...asset, name });
     setView({ s: "done", name });
   };
 
@@ -99,7 +103,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
     else
       hi3d
         .status()
-        .then((st) => gen.current === g && setView(st.connected ? { s: "idle" } : { s: "unavailable", message: "Connect Hi3D on the Assets page first.", toAssets: true }))
+        .then((st) => gen.current === g && setView(st.connected ? { s: "idle" } : { s: "unavailable", message: "Connect Hi3D in settings first.", toAssets: true }))
         .catch(problem);
     return () => {
       gen.current++;
@@ -160,12 +164,17 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
     setPrompt((p) => (!p.trim() || p === t ? t : `${p.trim()}\n${t}`.slice(0, MAX_PROMPT)));
   };
 
+  const referenceCount = venueInput ? venueInput.files.length : pictures.length;
   const getQuote = async () => {
-    if (!pictures.length) return;
+    if (!referenceCount) return;
     setView({ s: "quoting" });
     try {
-      const refs = await referencesForHi3d(pictures.map((p) => p.src));
-      setView({ s: "quoted", q: await hi3d.quote(refs, prompt.trim()) });
+      venueInput?.onQuote();
+      const sources = venueInput
+        ? await Promise.all(venueInput.files.map((file) => shrinkImage(file, 1600, 0.9)))
+        : pictures.map((p) => p.src);
+      const refs = await referencesForHi3d(sources);
+      setView({ s: "quoted", q: await hi3d.quote(refs, (venueInput?.remark ?? prompt).trim()) });
     } catch (e) {
       problem(e);
     }
@@ -187,7 +196,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
       <h2 className="flex items-center gap-2 text-sm font-semibold">
         <Sparkles className="h-4 w-4 text-forest" /> Make 3D model with Hi3D
       </h2>
-      <p className="mt-0.5 text-xs text-muted">From up to {MAX_REFERENCES} pictures of the item. You see the price in credits before anything is spent.</p>
+      <p className="mt-0.5 text-xs text-muted">{venueInput ? "Uses the venue photos and Remark above." : `From up to ${MAX_REFERENCES} pictures of the item.`} You see the price in credits before anything is spent.</p>
 
       {view.s === "checking" && <p className="mt-3 text-sm text-muted">Checking Hi3D…</p>}
 
@@ -195,14 +204,14 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
         <p className="mt-3 text-sm text-muted">
           {view.message}{" "}
           {view.toAssets && (
-            <Link href="/assets" className="font-semibold text-forest hover:underline">
-              Open Assets
+            <Link href="/assets/hi3d" className="font-semibold text-forest hover:underline">
+              Open Hi3D settings
             </Link>
           )}
         </p>
       )}
 
-      {(view.s === "idle" || view.s === "failed") && (
+      {(view.s === "idle" || view.s === "failed" || view.s === "unavailable") && (
         <div className="mt-3 space-y-3">
           {view.s === "failed" && <p className="text-sm text-red-400">{view.message}</p>}
           {pendingFor(item.id) ? (
@@ -218,6 +227,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
             </button>
           ) : (
             <>
+              {!venueInput && <>
               <div>
                 <div className="mb-1.5 flex items-center justify-between text-xs">
                   <span className="font-semibold">
@@ -324,12 +334,13 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
                 />
               </div>
 
-              {pictures.length ? (
-                <button type="button" className="btn-primary w-full justify-center" onClick={() => void getQuote()}>
-                  Get the price (free)
+              </>}
+              {referenceCount ? (
+                <button type="button" className="btn-primary w-full justify-center" disabled={view.s === "unavailable"} onClick={() => void getQuote()}>
+                  {venueInput ? "Get Hi3D quote" : "Get the price (free)"}
                 </button>
               ) : (
-                <p className="text-sm text-muted">Add a photo of the item, or frames from a video, first.</p>
+                <p className="text-sm text-muted">{venueInput ? "Add a front photo and enter the venue dimensions." : "Add a photo of the item, or frames from a video, first."}</p>
               )}
             </>
           )}
@@ -338,7 +349,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
 
       {view.s === "quoting" && (
         <p className="mt-3 flex items-center gap-2 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Sending {pictures.length === 1 ? "the picture" : `${pictures.length} pictures`} and asking Hi3D for a price…
+          <Loader2 className="h-4 w-4 animate-spin" /> Sending {referenceCount === 1 ? "the picture" : `${referenceCount} pictures`} and asking Hi3D for a price…
         </p>
       )}
 
@@ -364,7 +375,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
 
       {view.s === "done" && (
         <p className="mt-3 flex items-start gap-2 text-sm text-emerald-300">
-          <Box className="mt-0.5 h-4 w-4 shrink-0" /> Added “{view.name}” to Assets and set it as this item’s model. It is back in review for the vendor to check.
+          <Box className="mt-0.5 h-4 w-4 shrink-0" /> Added “{view.name}” to Assets and selected it as the GLB.
         </p>
       )}
     </section>

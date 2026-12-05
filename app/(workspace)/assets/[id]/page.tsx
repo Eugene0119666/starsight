@@ -1,7 +1,7 @@
 "use client";
 
 import { useParams, useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { GLBItemForm } from "@/components/GLBItemForm";
 import { TopBar } from "@/components/TopBar";
 import { deleteItem, getItem, saveItem, useDB, useHydrated } from "@/lib/store";
@@ -13,6 +13,8 @@ export default function ItemPage() {
   const hydrated = useHydrated();
   const item = getItem(db, id);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [showReferences, setShowReferences] = useState(false);
+  useEffect(() => { setShowReferences(new URLSearchParams(window.location.search).has("references")); }, []);
   if (!hydrated || !item) return <p className="p-6 text-muted">{hydrated ? "Item not found." : "Loading…"}</p>;
   const inUse = db.events.some((event) => event.placements.some((placement) => placement.itemId === id));
 
@@ -22,7 +24,7 @@ export default function ItemPage() {
       <main className="mx-auto max-w-lg px-6 py-8">
         <h1 className="text-3xl font-bold tracking-tight">{item.name}</h1>
         <section className="card mt-5 p-5">
-          <GLBItemForm key={id} initial={item} onSave={(fields) => {
+          <GLBItemForm key={id} referenceKey={id} showReferences={showReferences} initial={item} onSave={(fields) => {
             saveItem({ ...item, ...fields, status: "approved" });
             router.push("/assets");
           }} />

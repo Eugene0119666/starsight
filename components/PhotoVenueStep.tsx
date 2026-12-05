@@ -2,6 +2,8 @@
 
 import dynamic from "next/dynamic";
 import { useRef, useState, type FormEvent } from "react";
+import { Hi3dMakeModel } from "@/components/Hi3dMakeModel";
+import { MAX_PROMPT } from "@/lib/hi3d/core";
 import { addFile } from "@/lib/asset-store";
 import { modelRefOf, uploadKind } from "@/lib/assets";
 import { DEFAULT_QUAD, type Wall } from "@/lib/room-from-photos";
@@ -22,7 +24,8 @@ const dimensions = [
   { key: "heightCm", label: "Height (m)", min: 1.5 },
 ] as const;
 
-export function PhotoVenueStep({ space, venueName, canContinue, onBuilt, onContinue }: {
+export function PhotoVenueStep({ eventId, space, venueName, canContinue, onBuilt, onContinue }: {
+  eventId: string;
   space: Space;
   venueName: string;
   canContinue: boolean;
@@ -38,10 +41,28 @@ export function PhotoVenueStep({ space, venueName, canContinue, onBuilt, onConti
   }));
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [remark, setRemark] = useState("");
   const [error, setError] = useState("");
   const pending = useRef(false);
   const complete = Boolean(files.front)
     && dimensions.every(({ key, min }) => Number(sizes[key]) >= min && Number(sizes[key]) <= 100);
+
+  const dimensionsCm = {
+    widthCm: Math.round(Number(sizes.widthCm) * 100),
+    depthCm: Math.round(Number(sizes.depthCm) * 100),
+    heightCm: Math.round(Number(sizes.heightCm) * 100),
+  };
+  const hi3dFiles = complete ? directions.flatMap(({ key }) => files[key] ? [files[key]] : []) : [];
+  const dimensionsKey = `protodrop:hi3d-venue-dimensions:${eventId}`;
+  function attachVenue(modelRef: string) {
+    const saved = JSON.parse(sessionStorage.getItem(dimensionsKey) ?? "null") as typeof dimensionsCm | null;
+    onBuilt({
+      kind: "room", widthCm: space.widthCm, depthCm: space.depthCm, heightCm: space.heightCm,
+      ...saved, kit: null, venueModel: modelRef,
+    });
+    sessionStorage.removeItem(dimensionsKey);
+    setDirty(false);
+  }
 
   async function build(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -59,9 +80,7 @@ export function PhotoVenueStep({ space, venueName, canContinue, onBuilt, onConti
         urls.push(src);
         photos[key] = { src, quad: DEFAULT_QUAD };
       }
-      const widthCm = Math.round(Number(sizes.widthCm) * 100);
-      const depthCm = Math.round(Number(sizes.depthCm) * 100);
-      const heightCm = Math.round(Number(sizes.heightCm) * 100);
+      const { widthCm, depthCm, heightCm } = dimensionsCm;
       const { buildRoomGlb } = await import("@/lib/room-build");
       const glb = await buildRoomGlb({ widthCm, lengthCm: depthCm, heightCm, stage: null }, photos);
       const file = new File([glb], `${(venueName.trim() || "Venue from photos").slice(0, 58)}.glb`, { type: "model/gltf-binary" });
@@ -115,10 +134,22 @@ export function PhotoVenueStep({ space, venueName, canContinue, onBuilt, onConti
               </label>
             ))}
           </div>
+          <label className="block">
+            <span className="label">Remark <span className="font-normal text-muted">(optional)</span></span>
+            <textarea className="field" rows={3} maxLength={MAX_PROMPT} value={remark} onChange={(event) => setRemark(event.target.value)}
+              placeholder="Describe the venue details you want Hi3D to preserve or add." />
+          </label>
         </fieldset>
         <button type="submit" className="btn-primary" disabled={!complete || busy}>{busy ? "Building 3D…" : "Build 3D venue"}</button>
         {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
       </form>
+      <div className="mt-4">
+        <Hi3dMakeModel
+          item={{ id: `venue-${eventId}`, name: venueName.trim() || "Venue", photo: null, category: "Venue", colours: [], ...dimensionsCm }}
+          venueInput={{ files: hi3dFiles, remark, onQuote: () => sessionStorage.setItem(dimensionsKey, JSON.stringify(dimensionsCm)) }}
+          onModel={attachVenue}
+        />
+      </div>
       {model && (
         <div className="relative mt-5 h-[420px] overflow-hidden rounded-2xl border border-line" aria-label="3D venue preview" role="region">
           <Preview space={space} placements={[]} items={[]} />

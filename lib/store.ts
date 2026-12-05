@@ -81,10 +81,10 @@ export function patchEvent(id: string, patch: Partial<WeddingEvent>) {
   if (event) saveEvent({ ...event, ...patch });
 }
 
-export function createEvent(): WeddingEvent {
+export function createEvent(initial?: Pick<WeddingEvent, "space" | "venueName">): WeddingEvent {
   const db = read();
   const now = Date.now();
-  const e = baseEvent({ id: newId("e"), style: "malay", createdAt: now, updatedAt: now });
+  const e = baseEvent({ id: newId("e"), style: "malay", createdAt: now, updatedAt: now, ...initial });
   write({ ...db, events: [e, ...db.events] });
   return e;
 }

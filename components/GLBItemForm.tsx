@@ -1,13 +1,14 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { Hi3dMakeModel } from "@/components/Hi3dMakeModel";
 import { AssetPicker, useUpload } from "@/components/AssetPicker";
 import { findModel, useAssets } from "@/lib/asset-store";
 import { modelRefOf } from "@/lib/assets";
 import { emptyItem, PRICE_MAX_SEN, SIZE_MAX_CM, type ItemFields } from "@/lib/items";
 import { toSen } from "@/lib/quote";
 
-export function GLBItemForm({ initial = emptyItem(), onSave }: { initial?: ItemFields; onSave: (fields: ItemFields) => void }) {
+export function GLBItemForm({ initial = emptyItem(), referenceKey = "new-item", showReferences = false, allowAssetPicker = true, onSave }: { initial?: ItemFields; referenceKey?: string; showReferences?: boolean; allowAssetPicker?: boolean; onSave: (fields: ItemFields) => void }) {
   const assets = useAssets();
   const [name, setName] = useState(initial.name);
   const [price, setPrice] = useState(String(initial.priceSen / 100));
@@ -50,17 +51,25 @@ export function GLBItemForm({ initial = emptyItem(), onSave }: { initial?: ItemF
   }
 
   return (
+    <>
     <form className="space-y-4" onSubmit={submit}>
       <label className="block"><span className="label">Item name</span><input className="field" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required /></label>
       <label className="block"><span className="label">Price (MYR)</span><input className="field" type="number" min="0" max={PRICE_MAX_SEN / 100} step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} required /></label>
       <div>
         <label className="block"><span className="label">GLB model</span><input className="field" type="file" accept=".glb,model/gltf-binary" disabled={saving || upload.busy} onChange={(e) => { void upload.upload(e.target.files, "model"); e.target.value = ""; }} /></label>
-        <button type="button" className="btn-ghost mt-2" disabled={saving || upload.busy} onClick={() => setPicking(true)}>Choose from Assets</button>
+        {allowAssetPicker && <button type="button" className="btn-ghost mt-2" disabled={saving || upload.busy} onClick={() => setPicking(true)}>Choose from Assets</button>}
         {model && <p className="mt-2 text-sm text-muted">{selected?.name ?? model.split("/").at(-1)}</p>}
       </div>
       {picking && <AssetPicker kind="model" onClose={() => setPicking(false)} onPick={(asset) => { pick(asset); setPicking(false); }} />}
       {(error || upload.error) && <p role="alert" className="text-sm text-red-400">{error || upload.error}</p>}
       <button className="btn-primary" disabled={saving || upload.busy || !model}>{saving || upload.busy ? "Saving…" : "Save item"}</button>
     </form>
+    <details className="mt-4" open={showReferences || undefined}>
+      <summary className="cursor-pointer text-sm font-semibold">References · Hi3D</summary>
+      <div className="mt-2">
+        <Hi3dMakeModel item={{ ...initial, id: referenceKey, name: name.trim() || "New item" }} onModel={(_, asset) => pick(asset)} />
+      </div>
+    </details>
+    </>
   );
 }

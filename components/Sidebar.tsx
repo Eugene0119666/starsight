@@ -9,7 +9,7 @@ const nav = [
   { href: "/", label: "Overview", icon: LayoutGrid, match: (p: string) => p === "/" },
   { href: "/events", label: "Events", icon: CalendarHeart, match: (p: string) => p.startsWith("/events") },
   { href: "/assets", label: "Assets", icon: FolderOpen, match: (p: string) => p.startsWith("/assets") },
-  { href: "/budgets", label: "Budgets", icon: Wallet, match: (p: string) => p.startsWith("/budgets") },
+  { href: "/customers", label: "Customers", icon: Wallet, match: (p: string) => p.startsWith("/customers") },
 ];
 
 export function Logo() {

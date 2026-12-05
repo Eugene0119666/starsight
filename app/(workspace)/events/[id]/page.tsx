@@ -3,27 +3,25 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import QRCode from "qrcode";
-import { ArrowLeft, Box, Camera, CheckCircle2, Copy, CopyPlus, ExternalLink, MessageCircle, MessageSquareWarning, Plus, RotateCcw, Send, TriangleAlert, Wallet, X } from "lucide-react";
+import { ArrowLeft, Box, Camera, CopyPlus, Plus, RotateCcw, TriangleAlert, Wallet, X } from "lucide-react";
 import { TopBar } from "@/components/TopBar";
 import { Stepper } from "@/components/Stepper";
 import { fmtDate } from "@/components/EventCards";
+import { ClientBrief } from "@/components/ClientBrief";
+import { seatsPerSet, tableSetCount } from "@/lib/table-sets";
 import { ItemsStep } from "@/components/ItemsStep";
 import { PhotoVenueStep } from "@/components/PhotoVenueStep";
 import { Segmented } from "@/components/Segmented";
-import { duplicateEvent, eventStatus, getEvent, patchEvent, slugify, slugTaken, useDB, useHydrated } from "@/lib/store";
-import { STUDIO } from "@/lib/styles";
+import { duplicateEvent, eventStatus, getEvent, patchEvent, useDB, useHydrated } from "@/lib/store";
 import { defaultLines, newLine, rm, totals } from "@/lib/budget";
 import { checkFit } from "@/lib/fit";
 import { fmtSen, itemQuote, toSen } from "@/lib/quote";
-import { LANGS, clientMessage, whatsappLink, type Lang } from "@/lib/messages";
-import { useShareStorage, useSyncState, type SyncState } from "@/lib/share-client";
 import { type BudgetLine, type Item, type LineStatus, type Step, type WeddingEvent } from "@/lib/types";
 
 const STEPS = [
   { title: "Venue", icon: Camera },
   { title: "Layout", icon: Box },
-  { title: "Quote & share", icon: Wallet },
+  { title: "Quote", icon: Wallet },
 ];
 type WorkflowStep = 1 | 2 | 3;
 const workflowStep = (saved: Step): WorkflowStep => saved >= 5 ? 3 : saved >= 3 ? 2 : 1;
@@ -36,7 +34,6 @@ export default function EventWorkspace() {
   const ev = getEvent(db, id);
   const [step, setStep] = useState<WorkflowStep>(1);
   const opened = useRef<string | null>(null);
-  const sync = useSyncState(id);
 
   useEffect(() => {
     if (ev && hydrated && opened.current !== ev.id) {
@@ -59,7 +56,9 @@ export default function EventWorkspace() {
   const update = (patch: Partial<WeddingEvent>) => patchEvent(ev.id, patch);
   const advance = (to: 2 | 3) => {
     const savedStep = to === 2 ? 3 : 5;
-    update({ step: Math.max(ev.step, savedStep) as Step });
+    const seats = seatsPerSet(ev.layout.tableShape);
+    const guests = Math.min(Math.floor(1000 / seats), tableSetCount(ev.guests, ev.layout.tableShape)) * seats;
+    update({ step: Math.max(ev.step, savedStep) as Step, ...(to === 2 ? { guests } : {}) });
     setStep(to);
   };
 
@@ -95,11 +94,16 @@ export default function EventWorkspace() {
         </div>
 
         <div className="mt-5">
-          {step === 1 && <PhotoVenueStep key={ev.id} space={ev.space} venueName={ev.venueName} canContinue={ev.step >= 3} onBuilt={(space) => update({ space })} onContinue={() => advance(2)} />}
+          {step === 1 && (
+            <div className="space-y-5">
+              <ClientBrief event={ev} update={update} />
+              <PhotoVenueStep key={ev.id} eventId={ev.id} space={ev.space} venueName={ev.venueName} canContinue={ev.step >= 3} onBuilt={(space) => update({ space })} onContinue={() => advance(2)} />
+            </div>
+          )}
           {step === 2 && (
             <ItemsStep ev={ev} items={db.items} update={update} next={() => advance(3)} />
           )}
-          {step === 3 && <BudgetStep ev={ev} items={db.items} update={update} sync={sync} />}
+          {step === 3 && <BudgetStep ev={ev} items={db.items} update={update} />}
         </div>
       </main>
     </>
@@ -131,7 +135,7 @@ const numOrNull = (v: string) => {
 
 const STATUS: LineStatus[] = ["Estimate", "Quoted", "Confirmed"];
 
-function BudgetStep({ ev, items, update, sync }: Omit<StepProps, "next"> & { items: Item[]; sync: SyncState }) {
+function BudgetStep({ ev, items, update }: Omit<StepProps, "next"> & { items: Item[] }) {
   const t = totals(ev, items);
   const setLine = (id: string, p: Partial<BudgetLine>) => update({ lines: ev.lines.map((l) => (l.id === id ? { ...l, ...p } : l)) });
 
@@ -233,7 +237,6 @@ function BudgetStep({ ev, items, update, sync }: Omit<StepProps, "next"> & { ite
         </div>
       </Panel>
 
-      <SharePanel ev={ev} items={items} update={update} total={t.total} sync={sync} />
     </div>
   );
 }
@@ -340,187 +343,5 @@ function Legend({ c, label }: { c: string; label: string }) {
     <span className="flex items-center gap-1.5">
       <span className={`h-2 w-2 rounded-full ${c}`} /> {label}
     </span>
-  );
-}
-
-const SYNC_TEXT: Record<SyncState, string> = {
-  off: "",
-  syncing: "Saving the client page…",
-  live: "Client page is up to date. Responses from the client’s phone show here within a few seconds.",
-  error: "Could not reach the app server. The page only opens in this browser until it reconnects.",
-  taken: "Another browser already published this link on the server. Change the page link above to publish from here.",
-};
-
-function SharePanel({ ev, items, update, total, sync }: { ev: WeddingEvent; items: Item[]; update: (p: Partial<WeddingEvent>) => void; total: number; sync: SyncState }) {
-  const slug = ev.share.slug || slugify(ev.couple);
-  const [origin, setOrigin] = useState("");
-  const [qr, setQr] = useState<string | null>(null);
-  useEffect(() => setOrigin(window.location.origin), []);
-  const url = `${origin}/e/${slug}`;
-  const setShare = (p: Partial<WeddingEvent["share"]>) => update({ share: { ...ev.share, slug, ...p } });
-  const taken = slugTaken(slug, ev.id);
-  const notFitting = ev.placements.some((p) => {
-    const it = items.find((i) => i.id === p.itemId);
-    return it && !checkFit(it, ev.space, p).fits;
-  });
-
-  useEffect(() => {
-    if (!ev.share.published || !origin) return;
-    QRCode.toDataURL(url, { margin: 1, width: 240, color: { dark: "#121110", light: "#ece6da" } }).then(setQr, () => setQr(null));
-  }, [ev.share.published, url, origin]);
-
-  return (
-    <Panel title="Share with the client" sub="A private page with the 3D layout, the items and your captured views. The couple can switch colour themes, then approve or ask for changes.">
-      <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
-        <div>
-          <label className="label" htmlFor="slug">
-            Page link
-          </label>
-          <div className="flex items-center rounded-xl border border-line bg-canvas pl-3.5 text-sm focus-within:border-sage">
-            <span className="text-muted">/e/</span>
-            <input id="slug" className="w-full bg-transparent py-2.5 pr-3 outline-none" value={slug} onChange={(e) => setShare({ slug: slugify(e.target.value) })} />
-          </div>
-          {taken && <p className="mt-1 text-sm text-red-400">Another shared event already uses this link.</p>}
-        </div>
-        <label className="flex items-center gap-2 pb-2.5 text-sm">
-          <input type="checkbox" checked={ev.share.showBudget} onChange={(e) => setShare({ showBudget: e.target.checked })} className="accent-[#c27650]" />
-          Show the quote ({rm(total)}) to the client
-        </label>
-      </div>
-
-      {ev.share.published ? (
-        <>
-          <div className="mt-5 grid gap-4 rounded-2xl border border-sage/40 bg-sage-tint p-4 sm:grid-cols-[auto_1fr]">
-            {qr ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={qr} alt="QR code" className="h-28 w-28 rounded-lg" />
-            ) : (
-              <div className="h-28 w-28 rounded-lg bg-card" />
-            )}
-            <div className="min-w-0">
-              <div className="font-semibold text-forest">Client page is live</div>
-              <div className="mt-1 break-all font-mono text-sm">{url}</div>
-              {SYNC_TEXT[sync] && <p className={`mt-1 text-xs ${sync === "error" || sync === "taken" ? "text-red-300" : "text-muted"}`}>{SYNC_TEXT[sync]}</p>}
-              <div className="mt-3 flex flex-wrap gap-2">
-                <a href={`/e/${slug}`} target="_blank" className="btn-ghost py-2">
-                  <ExternalLink className="h-4 w-4" /> Open page
-                </a>
-                <button className="btn-ghost py-2" onClick={() => navigator.clipboard?.writeText(url)}>
-                  <Copy className="h-4 w-4" /> Copy link
-                </button>
-                <button className="btn-ghost py-2" onClick={() => setShare({ published: false })}>
-                  Unpublish
-                </button>
-              </div>
-            </div>
-          </div>
-          <MessagePanel ev={ev} url={url} totalSen={ev.share.showBudget ? toSen(total) : null} />
-        </>
-      ) : (
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-sm text-muted">
-            {notFitting
-              ? "Some placed items do not fit the space. You can still share, but fix them first if you can."
-              : ev.shots.length === 0
-                ? "Tip: capture a few views in the Layout step first. They become the cover images."
-                : `${ev.shots.length} captured view(s) will be included.`}
-          </p>
-          <button className="btn-primary" disabled={taken || !slug} onClick={() => setShare({ published: true, publishedAt: ev.share.publishedAt ?? Date.now() })}>
-            <Send className="h-4 w-4" /> Share with client
-          </button>
-        </div>
-      )}
-
-      {ev.feedback.length > 0 && (
-        <div className="mt-5">
-          <div className="text-sm font-semibold">Client responses</div>
-          <div className="mt-2 space-y-2">
-            {[...ev.feedback].reverse().map((f, i) => (
-              <div key={i} className="flex gap-3 rounded-xl border border-line bg-canvas px-4 py-3">
-                {f.decision === "approve" ? (
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-forest" />
-                ) : (
-                  <MessageSquareWarning className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                )}
-                <div className="min-w-0 text-sm">
-                  <div className="font-semibold">
-                    {f.name || "Client"} · {f.decision === "approve" ? "Approved" : "Requested changes"}
-                    <span className="ml-2 font-normal text-muted">{new Date(f.at).toLocaleString("en-MY", { dateStyle: "medium", timeStyle: "short" })}</span>
-                  </div>
-                  {f.note && <p className="mt-0.5 text-ink/80">{f.note}</p>}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-      <MemoryNotice />
-    </Panel>
-  );
-}
-
-/** Shown only when the server keeps client pages in memory (no database set up). */
-function MemoryNotice() {
-  if (useShareStorage() !== "memory") return null;
-  return (
-    <p className="mt-5 text-xs text-muted">
-      Demo server: the client page is kept in the app server’s memory, so it is cleared when the server restarts. Your events stay saved in this browser.
-    </p>
-  );
-}
-
-const STUDIO_KEY = "protodrop:studio";
-
-/** Ready-to-send WhatsApp text in English, Bahasa Melayu or Chinese. The price always comes from the quote, never typed. */
-function MessagePanel({ ev, url, totalSen }: { ev: WeddingEvent; url: string; totalSen: number | null }) {
-  const [lang, setLang] = useState<Lang>("en");
-  const [studio, setStudio] = useState(STUDIO);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    const saved = window.localStorage.getItem(STUDIO_KEY);
-    if (saved) setStudio(saved);
-  }, []);
-  const text = clientMessage(lang, { client: ev.couple, studio: studio.trim() || STUDIO, url, totalSen });
-
-  return (
-    <div className="mt-4 rounded-2xl border border-line bg-canvas p-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2 text-sm font-semibold">
-          <MessageCircle className="h-4 w-4 text-forest" /> Message to the client
-        </div>
-        <Segmented<Lang> value={lang} options={LANGS} onChange={setLang} />
-      </div>
-      <label className="label mt-3" htmlFor="studio">
-        Your business name
-      </label>
-      <input
-        id="studio"
-        className="field"
-        value={studio}
-        maxLength={60}
-        onChange={(e) => {
-          setStudio(e.target.value);
-          window.localStorage.setItem(STUDIO_KEY, e.target.value);
-        }}
-      />
-      <textarea readOnly rows={5} className="field mt-3 resize-none font-mono text-xs leading-relaxed" value={text} aria-label="Message preview" />
-      <div className="mt-3 flex flex-wrap gap-2">
-        <button
-          className="btn-ghost py-2"
-          onClick={() => {
-            navigator.clipboard?.writeText(text).then(() => {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            });
-          }}
-        >
-          <Copy className="h-4 w-4" /> {copied ? "Copied" : "Copy message"}
-        </button>
-        <a href={whatsappLink(text)} target="_blank" rel="noopener noreferrer" className="btn-ghost py-2">
-          <MessageCircle className="h-4 w-4" /> Open WhatsApp
-        </a>
-      </div>
-      {lang !== "en" && <p className="mt-2 text-xs text-muted">Check the wording before sending; the translation has not been reviewed by a native speaker yet.</p>}
-    </div>
   );
 }
