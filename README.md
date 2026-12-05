@@ -8,7 +8,7 @@ A planner shows a client the event space in 3D before setup day, using the vendo
 
 ## Who does what
 
-- Hi3D makes the shape of each item from a photo (part B, not wired into the app yet).
+- Hi3D makes the shape of each item from a photo (part B). The GLB is shrunk, saved in `public/models` and shown in 3D at the item's real size.
 - Code does the sizes, the fit check and the money. Prices are held in integer sen.
 - A vendor approves each item before a planner can place it.
 
@@ -17,13 +17,13 @@ A planner shows a client the event space in 3D before setup day, using the vendo
 | Step | Screen | What the user does | Main files |
 |---|---|---|---|
 | 0 | Items | Vendor adds an item: photo, real size in cm, price (rent or sale), colours, optional GLB path. It waits for review | `app/(workspace)/items/new/page.tsx`, `components/ItemForm.tsx`, `lib/items.ts` |
-| 0 | Item page | Vendor checks it: Approve, Needs a new model, or Reject, with a note. Changing size or price sends an approved item back for review | `app/(workspace)/items/[id]/page.tsx` |
+| 0 | Item page | Vendor checks it: Approve, Needs a new model, or Reject, with a note. Items with a GLB show the model inside an outline of the typed size, with the size test (width and depth within 10% when scaled by height). Changing size or price sends an approved item back for review | `app/(workspace)/items/[id]/page.tsx`, `components/ModelCheck.tsx`, `lib/model-size.ts` |
 | 1 | Brief & space | Planner fills the brief and picks the space: room, stage wall or round table, with width, depth and height in cm | `app/(workspace)/events/[id]/page.tsx` (BriefStep, SpaceFields) |
 | 2 | Concept | Draft concept from a template, edit the palette, save up to 4 colour themes for the client | same file (ConceptStep, ThemeList), `lib/styles.ts` |
-| 3 | Items | Add approved items, drag them on a top view drawn to scale, rotate, set quantity and tint. Each item gets a fit badge, e.g. "Too wide by 20 cm" | `components/ItemsStep.tsx`, `components/SpacePlan.tsx`, `components/FitBadge.tsx`, `lib/fit.ts` |
+| 3 | Items | Add approved items, drag them on a top view or in a 3D view, both to scale, rotate, set quantity and tint. The 3D view loads each item's Hi3D GLB (stand-in shapes for items without one), has overview, eye-level and top cameras, and can capture views for the client. Each item gets a fit badge, e.g. "Too wide by 20 cm" | `components/ItemsStep.tsx`, `components/SpacePlan.tsx`, `components/ItemScene.tsx`, `components/FitBadge.tsx`, `lib/fit.ts` |
 | 4 | Layout | Procedural 3D venue (three.js), live colours, capture views for the client. Not to scale | same file (LayoutStep), `components/VenueScene.tsx` |
 | 5 | Quote & share | Vendor items with their prices plus delivery, the rest of the budget, a client link with QR code, and a WhatsApp message in English, Bahasa Melayu or 中文 | same file (BudgetStep, ItemQuotePanel, SharePanel, MessagePanel), `lib/quote.ts`, `lib/budget.ts`, `lib/messages.ts` |
-| 6 | Client page | Client opens `/e/[slug]` on their own phone, looks around in 3D, switches colour themes, reads the itemised quote, presses Approve or Request changes | `app/e/[slug]/page.tsx`, `app/api/share/[slug]/` |
+| 6 | Client page | Client opens `/e/[slug]` on their own phone, looks at the vendors' items in their space in 3D (to scale, with the planner's tints) or the venue mood, switches colour themes, reads the itemised quote, presses Approve or Request changes | `app/e/[slug]/page.tsx`, `app/api/share/[slug]/` |
 | 7 | Overview | Links sent, approvals, changes requested, median minutes to send a link, items waiting for review, placed items that do not fit | `app/(workspace)/page.tsx`, `lib/metrics.ts` |
 
 Events can be duplicated to start the next client from the same space, items and colours.
@@ -61,11 +61,14 @@ protodrop/
 │   ├── FitBadge.tsx, ItemThumb.tsx     A
 │   ├── ItemForm.tsx                    A
 │   ├── ShareSync.tsx                   C  publishes and pulls responses while the workspace is open
-│   ├── VenueScene.tsx                  B  procedural 3D venue (GLB items to come)
+│   ├── ItemScene.tsx                   B  the space and its items in 3D, to scale: GLB loading, drag, tint
+│   ├── ModelCheck.tsx                  B  model preview and size test on the item page
+│   ├── VenueScene.tsx                  B  procedural 3D venue (step 4, not to scale)
 │   └── Stepper.tsx, Sidebar.tsx, TopBar.tsx, EventCards.tsx, PaletteEditor.tsx, Segmented.tsx
 ├── lib/
 │   ├── types.ts                        C  Item, Space, Placement, Theme, WeddingEvent
-│   ├── fit.ts                          C/B fit check in cm (B extends it for 3D)
+│   ├── fit.ts                          C/B fit check in cm (used by the top view and the 3D view)
+│   ├── model-size.ts                   B  size test: model scaled by height, width and depth within 10%
 │   ├── quote.ts                        C  item quote in sen
 │   ├── budget.ts                       C  event totals, estimate lines
 │   ├── messages.ts                     C  WhatsApp text in 3 languages
@@ -77,19 +80,22 @@ protodrop/
 │   ├── share-client.ts                 C  publish, sync, send responses
 │   ├── image.ts                           photo resize before saving
 │   └── styles.ts                          brand name, style presets, template concept
-├── tests/                              C  fit, quote, messages, seed, items, share store
+├── public/models/                      B  shrunk Hi3D GLBs (pelamin-set.glb)
+├── docs/hi3d-proof/                    B  input, settings, task ID and credits for every model
+├── scripts/shrink-model.mjs            B  shrinks a Hi3D GLB for the web (glTF Transform through npx)
+├── tests/                              C/B fit, quote, messages, seed, items, share store, model size
 ├── vitest.config.mts
 └── package.json
 ```
 
-Planned for part B, not in the repo yet: `public/models/*.glb`, `docs/hi3d-proof/`, a model shrink script, GLB loading, dragging and tinting items in the 3D view.
+Not built in part B yet: overlap checks between items, splitting a fused Hi3D model into separate pieces, and generating a model from inside the app (the Hi3D API is on hold).
 
 ## Build parts
 
 | Part | Scope | Status (5 Dec) |
 |---|---|---|
 | A | Screens: event steps, items catalogue and review, items step, quote and share panels, overview | Built |
-| B | Hi3D models through MCP with proof, shrink, GLB import into the 3D view, drag and tint in 3D, size test | Not started in the app. Data hooks are ready: `Item.modelUrl`, `Placement.xCm/zCm/rotationDeg/tint`, `checkFit` |
+| B | Hi3D models through MCP with proof, shrink, GLB import into the 3D view, drag and tint in 3D, size test | Built for the local demo. One Hi3D model so far (pelamin, from a simulated picture); the other seed items show stand-in shapes |
 | C | Types, store and seed, fit and quote logic, client link on the server, responses, messages, metrics, tests | Built |
 
 ## Stack
@@ -100,8 +106,8 @@ Planned for part B, not in the repo yet: `public/models/*.glb`, `docs/hi3d-proof
 | 3D | three.js, loaded only on pages with a 3D view | Used |
 | Planner data | Browser localStorage with seed data | Used. Supabase on hold |
 | Client pages | App server memory, written by the planner's browser | Used for the local demo. Cleared on restart |
-| 3D generation | Hi3D through MCP, GLB import | Part B. In-app API call on hold |
-| Tests | Vitest | 44 tests |
+| 3D generation | Hi3D through MCP, shrunk with glTF Transform (Meshopt, WebP), GLB in `public/models` | Used. In-app API call on hold |
+| Tests | Vitest | 53 tests |
 | Hosting | Vercel | On hold |
 
 Cost: the local demo costs RM0 apart from Hi3D credits. Photos are resized to at most 900 px before saving so the browser store does not fill up.
@@ -118,13 +124,24 @@ npm run build
 
 To demo the client link on a phone, run the app on a laptop, open the event's step 5 once (this publishes the page to the app server), and open the link or QR code from a phone on the same network.
 
+## Adding a Hi3D model
+
+1. Photograph the vendor's real item and measure it in cm.
+2. Generate it with Hi3D (Image to 3D, through the Hi3D MCP). Each v3.0 High Quality run costs about 45 credits, so agree before running several.
+3. `npm run shrink-model -- <hi3d-output.glb> <name>` saves `public/models/<name>.glb`.
+4. Set the item's 3D model to `/models/<name>.glb`, open the item page and read the size test. Mark it "Needs a new model" if it fails.
+5. Add the proof to `docs/hi3d-proof/<name>/`: the input image, settings, task ID and credits.
+
 ## Known limits
 
 - Client pages live in the app server's memory: they are cleared when the server restarts and are not shared between serverless instances, so a Vercel deployment needs a real store (Supabase, on hold) first.
 - Only the browser that first published a link can update or remove it. A second laptop with the same seeded event sees "Another browser already published this link" and must change the link.
 - Planner data stays in one browser. Clearing it resets to the demo data.
 - The WhatsApp link (`wa.me`) and the Bahasa Melayu and 中文 wording are not checked yet.
-- The 3D venue is procedural and not to scale. The top view in step 3 is to scale.
+- The 3D venue in step 4 is procedural and not to scale. The top view and the 3D view in step 3 are to scale.
+- The 3D view shows one unit of each placement, and does not check whether items overlap.
+- Only the pelamin has a Hi3D model, made from a simulated picture. Hi3D returns a whole set as one mesh, so its parts cannot be moved separately.
+- Tint recolours the whole model: shading comes from the model, colour from the tint.
 - All seed vendors, items and prices are made up.
 
 ## Evidence to record
@@ -133,7 +150,7 @@ Nothing below is measured yet. Report raw counts, and keep measured results apar
 
 | Check | How | Result |
 |---|---|---|
-| Hi3D size accuracy | 3 rigid items, each scaled by its measured height. Pass if width and depth are within 10% for at least 2 of 3 (team's own threshold) | Not measured |
+| Hi3D size accuracy | 3 rigid items, each scaled by its measured height. Pass if width and depth are within 10% for at least 2 of 3 (team's own threshold). The item page runs this test for any item with a GLB | Not measured. The pelamin passes, but its sizes were taken from the model, so it does not count |
 | Fit decisions | Compare the fit badge with a physical trial for each pair tested | Not measured |
 | Baseline against ChatGPT and Gemini image generation | 6 props, hidden truth photos, 5 features per prop, blind scoring | Not measured |
 | Minutes to send a link | Overview shows the median from event creation to publishing | Seed value only |

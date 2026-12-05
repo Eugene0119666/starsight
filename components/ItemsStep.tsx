@@ -1,17 +1,28 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { ArrowRight, Copy, Plus, RotateCw, Trash2 } from "lucide-react";
+import dynamic from "next/dynamic";
+import { useRef, useState } from "react";
+import { ArrowRight, Box, Camera, Copy, Plus, RotateCw, Trash2 } from "lucide-react";
 import { FitBadge } from "@/components/FitBadge";
 import { ITEM_STATUS, ItemThumb, sizeText } from "@/components/ItemThumb";
+import { Segmented } from "@/components/Segmented";
 import { SpacePlan } from "@/components/SpacePlan";
+import type { CameraView, ItemSceneHandle } from "@/components/ItemScene";
 import { checkFit, clampToSpace } from "@/lib/fit";
 import { fmtSen, itemQuote } from "@/lib/quote";
 import { newId } from "@/lib/seed";
 import type { Item, Placement, Rotation, WeddingEvent } from "@/lib/types";
 
 const ROTATIONS: Rotation[] = [0, 90, 180, 270];
+
+// three.js loads only when the planner opens the 3D view
+const ItemScene = dynamic(() => import("@/components/ItemScene"), {
+  ssr: false,
+  loading: () => <div className="flex h-full items-center justify-center text-sm text-muted">Loading 3D view…</div>,
+});
+
+type PlanView = "top" | "3d";
 
 /** Step 3: choose vendor items for this event and place them in the space. Fit is checked in cm. */
 export function ItemsStep({
@@ -26,6 +37,12 @@ export function ItemsStep({
   next: () => void;
 }) {
   const [selected, setSelected] = useState<string | null>(ev.placements[0]?.id ?? null);
+  const [view, setView] = useState<PlanView>("top");
+  const scene = useRef<ItemSceneHandle>(null);
+  const capture = () => {
+    const shot = scene.current?.capture();
+    if (shot) update({ shots: [...ev.shots, shot].slice(-6) });
+  };
   const byId = new Map(items.map((i) => [i.id, i]));
   const approved = items.filter((i) => i.status === "approved");
   const pending = items.filter((i) => i.status !== "approved");
@@ -83,15 +100,62 @@ export function ItemsStep({
 
       <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_300px]">
         <div className="min-w-0">
-          <SpacePlan
-            space={ev.space}
-            placements={ev.placements}
-            items={items}
-            selectedId={selected}
-            onSelect={setSelected}
-            onMove={(id, xCm, zCm) => patch(id, { xCm, zCm })}
-          />
-          <p className="mt-2 text-xs text-muted">Top view, to scale. Drag an item to move it. Each badge checks one unit of the item.</p>
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <Segmented
+              value={view}
+              onChange={setView}
+              options={[
+                { v: "top", label: "Top view" },
+                { v: "3d", label: "3D view" },
+              ]}
+            />
+            {view === "3d" && (
+              <div className="flex flex-wrap gap-2">
+                {(
+                  [
+                    ["front", "Overview"],
+                    ["eye", ev.space.kind === "table" ? "Seated" : "Eye level"],
+                    ["top", "From above"],
+                  ] as [CameraView, string][]
+                ).map(([v, label]) => (
+                  <button key={v} type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={() => scene.current?.view(v)}>
+                    {label}
+                  </button>
+                ))}
+                <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={capture} title="Adds this view to the client page">
+                  <Camera className="h-3.5 w-3.5" /> Capture for client
+                </button>
+              </div>
+            )}
+          </div>
+          {view === "top" ? (
+            <SpacePlan
+              space={ev.space}
+              placements={ev.placements}
+              items={items}
+              selectedId={selected}
+              onSelect={setSelected}
+              onMove={(id, xCm, zCm) => patch(id, { xCm, zCm })}
+            />
+          ) : (
+            <div className="relative h-[420px] overflow-hidden rounded-2xl border border-line">
+              <ItemScene
+                ref={scene}
+                space={ev.space}
+                placements={ev.placements}
+                items={items}
+                selectedId={selected}
+                onSelect={setSelected}
+                onMove={(id, xCm, zCm) => patch(id, { xCm, zCm })}
+              />
+              <SelectedTag ev={ev} byId={byId} selected={selected} />
+            </div>
+          )}
+          <p className="mt-2 text-xs text-muted">
+            {view === "top"
+              ? "Top view, to scale. Drag an item to move it. Each badge checks one unit of the item."
+              : "3D, to scale, 1 m grid. Drag an item to move it, drag elsewhere to look around. Items with a Hi3D model show the real shape; the rest are stand-ins at their size. Each placement shows one unit."}
+          </p>
 
           {ev.placements.length === 0 ? (
             <div className="mt-4 rounded-2xl border border-dashed border-line bg-sage-tint/50 p-6 text-center text-sm text-muted">Add items from the catalogue on the right.</div>
@@ -206,6 +270,24 @@ export function ItemsStep({
         </button>
       </div>
     </section>
+  );
+}
+
+/** Name and fit of the selected item, over the 3D view. */
+function SelectedTag({ ev, byId, selected }: { ev: WeddingEvent; byId: Map<string, Item>; selected: string | null }) {
+  const p = ev.placements.find((x) => x.id === selected);
+  const it = p && byId.get(p.itemId);
+  if (!p || !it) return null;
+  return (
+    <div className="pointer-events-none absolute left-3 top-3 flex max-w-[80%] flex-wrap items-center gap-2 rounded-lg bg-canvas/85 px-2.5 py-1.5 text-xs backdrop-blur">
+      <span className="flex items-center gap-1 font-semibold">
+        <Box className="h-3.5 w-3.5 text-muted" />
+        {it.name}
+        {p.qty > 1 ? ` ×${p.qty}` : ""}
+      </span>
+      <FitBadge result={checkFit(it, ev.space, p)} />
+      {!it.modelUrl && <span className="text-muted">stand-in, no model yet</span>}
+    </div>
   );
 }
 

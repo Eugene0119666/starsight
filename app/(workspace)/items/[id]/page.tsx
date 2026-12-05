@@ -6,6 +6,7 @@ import { useState } from "react";
 import { ArrowLeft, Box, CheckCircle2, Pencil, RefreshCw, Trash2, XCircle } from "lucide-react";
 import { TopBar } from "@/components/TopBar";
 import { ItemForm } from "@/components/ItemForm";
+import { ModelCheck } from "@/components/ModelCheck";
 import { ITEM_STATUS, ItemThumb, sizeText } from "@/components/ItemThumb";
 import { Swatches } from "@/components/EventCards";
 import { deleteItem, getItem, saveItem, useDB, useHydrated } from "@/lib/store";
@@ -104,6 +105,7 @@ export default function ItemPage() {
                   </dl>
                 </div>
               </div>
+              {it.modelUrl && <ModelCheck item={it} />}
               <div className="mt-6 flex flex-wrap gap-2 border-t border-line pt-4">
                 <button className="btn-ghost py-2" onClick={() => setEditing(true)}>
                   <Pencil className="h-4 w-4" /> Edit

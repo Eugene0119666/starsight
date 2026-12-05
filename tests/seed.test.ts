@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DB_VERSION, defaultSpace, normalizeDB, seedDB } from "@/lib/seed";
+import { DB_VERSION, defaultSpace, normalizeDB, seedDB, seedItems } from "@/lib/seed";
 import { dashboard } from "@/lib/metrics";
 
 describe("normalizeDB", () => {
@@ -37,6 +37,43 @@ describe("normalizeDB", () => {
 
   it("drops entries without an id", () => {
     expect(normalizeDB({ version: 2, events: [{ couple: "x" }, null, { id: "ok" }] }).events.map((e) => e.id)).toEqual(["ok"]);
+  });
+});
+
+describe("v3 upgrade: Hi3D model for the pelamin", () => {
+  const v2 = () => {
+    const db = JSON.parse(JSON.stringify(seedDB()));
+    db.version = 2;
+    const pel = db.items.find((i: { id: string }) => i.id === "it-pelamin");
+    Object.assign(pel, { widthCm: 360, depthCm: 150, heightCm: 260, colours: ["#1f4d3a", "#d9b26a"], modelUrl: null });
+    db.events[0].placements[0].zCm = 1100;
+    return db;
+  };
+
+  it("adds the model, new size and colours to an unchanged saved pelamin and moves its seeded placement", () => {
+    const db = normalizeDB(v2());
+    const pel = db.items.find((i) => i.id === "it-pelamin")!;
+    const seeded = seedItems().find((i) => i.id === "it-pelamin")!;
+    expect(pel).toEqual(seeded);
+    expect(db.events[0].placements[0]).toMatchObject({ id: "pl-it-pelamin-0-1100", zCm: 1060 });
+    expect(dashboard(db.events, db.items).placementsNotFitting).toBe(0);
+  });
+
+  it("keeps a vendor's own size and the planner's own position", () => {
+    const raw = v2();
+    raw.items.find((i: { id: string }) => i.id === "it-pelamin").depthCm = 180;
+    raw.events[0].placements[0].zCm = 900;
+    const db = normalizeDB(raw);
+    const pel = db.items.find((i) => i.id === "it-pelamin")!;
+    expect(pel.modelUrl).toBe("/models/pelamin-set.glb");
+    expect(pel.depthCm).toBe(180);
+    expect(db.events[0].placements[0].zCm).toBe(900);
+  });
+
+  it("never replaces a model the vendor already set", () => {
+    const raw = v2();
+    raw.items.find((i: { id: string }) => i.id === "it-pelamin").modelUrl = "/models/own.glb";
+    expect(normalizeDB(raw).items.find((i) => i.id === "it-pelamin")!.modelUrl).toBe("/models/own.glb");
   });
 });
 
