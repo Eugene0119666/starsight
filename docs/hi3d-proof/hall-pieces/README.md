@@ -5,7 +5,7 @@ The Village hall look (`lib/venue-kit.ts`) draws the floor, walls, roof and trus
 | Piece | Input picture | Where it goes |
 | --- | --- | --- |
 | Stage end wall | `stage-end-input.jpg`: the end wall below the gable, straightened from the hall photo | Across the far end, from the floor to the gable beam |
-| Window with curtains | `window-input.jpg`: the first left window, straightened, wall turned white | One per bay on the left wall |
+| Window with curtains | `window-input.jpg`: the first left window with its curtains, straightened and cropped to the curtains' outer edges | One per bay on the left wall |
 
 The trusses stay in code: they are plain beams, and Hi3D's own guidance says it does not control exact structure.
 
@@ -17,6 +17,6 @@ Stage end wall:
 
 Window with curtains:
 
-> One window unit to hang on a wall: a white wooden sash window with small panes, and patterned brown and gold curtains hanging from a rod on each side. A flat back, shallow depth, front facing the camera. No wall around it.
+> One window unit to hang on a wall: a white wooden two-pane sash window (one upper and one lower pane) in a deep white reveal, with patterned brown and gold curtains hanging from a rod on each side. A flat back, shallow depth, front facing the camera. No wall around it.
 
 Both pictures were made from the hall photo by straightening (perspective correction) and a light colour correction. No AI image step.
