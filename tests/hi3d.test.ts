@@ -21,6 +21,12 @@ describe("Hi3D MCP replies", () => {
     expect(readQuote({ data: { quote: { quote_id: "qt_123", credits: "45" } } })).toEqual({ quoteId: "qt_123", credits: 45 });
     expect(() => readQuote({ data: {} })).toThrow(Hi3dError);
     expect(readBalance({ account: { balance: 255 } })).toBe(255);
+    // Hi3D's own field names: the price is estimated_points and the balance available_points
+    const hi3dQuote = { quote_id: "quote_qfsJ7Le", available_points: 1095, quote: { estimated_points: 45, can_submit: true } };
+    expect(readQuote(hi3dQuote)).toEqual({ quoteId: "quote_qfsJ7Le", credits: 45 });
+    expect(readBalance({ billing_source: "main_site_personal_points", available_points: 1050 })).toBe(1050);
+    expect(readBalance({ balance: { available_points: "1,050" } })).toBe(1050);
+    expect(readTask({ stage: "succeeded", status: "succeeded", progress: "100%" })).toMatchObject({ state: "done", progress: 100 });
     expect(readTask({ task: { status: "SUCCEEDED", progress: 1 } })).toMatchObject({ state: "done", progress: 100 });
     expect(readTask({ status: "running", progress: 40, next_poll_after: 1 })).toMatchObject({ state: "running", progress: 40, nextPollSec: 3 });
     expect(readTask({ status: "failed", error: "bad image" })).toMatchObject({ state: "failed", message: "bad image" });

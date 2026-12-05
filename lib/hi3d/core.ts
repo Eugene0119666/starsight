@@ -104,12 +104,28 @@ export function glbLinks(x: unknown, out: string[] = [], depth = 0): string[] {
   return out;
 }
 
-const num = (v: unknown) => (typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v)) ? Number(v) : null);
+/** A number, or a number written as text such as "1,095" or "100%". */
+const num = (v: unknown) => {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v !== "string") return null;
+  const t = v.replace(/[,%\s]/g, "");
+  return t !== "" && Number.isFinite(Number(t)) ? Number(t) : null;
+};
+
+/** The first of these keys, in order, whose value anywhere in the reply is a number. Earlier keys win at any depth. */
+const firstNumber = (x: unknown, keys: string[]) => {
+  for (const k of keys) {
+    const n = num(findField(x, [k]));
+    if (n !== null) return n;
+  }
+  return null;
+};
 
 /** The quote id and its price in credits, from a quote reply. */
 export function readQuote(x: unknown): { quoteId: string; credits: number } {
   const quoteId = findField(x, ["quote_id", "quoteId"]);
-  const credits = num(findField(x, ["credits", "total_credits", "estimated_credits", "cost", "price", "points"]));
+  // Hi3D sends the price as estimated_points, next to available_points (the balance), so the balance key is never read here.
+  const credits = firstNumber(x, ["estimated_points", "credits", "total_credits", "estimated_credits", "cost", "price"]);
   if (typeof quoteId !== "string" || credits === null) throw new Hi3dError("Hi3D's quote came back in a shape the app does not know.", "bad_reply");
   return { quoteId, credits };
 }
@@ -126,8 +142,8 @@ export function readTask(x: unknown): { state: TaskState; progress: number | nul
   return { state, progress: p === null ? null : p <= 1 && p > 0 ? Math.round(p * 100) : Math.round(p), nextPollSec: Math.min(60, Math.max(3, next ?? 10)), message: typeof msg === "string" ? msg : null };
 }
 
-/** Credits left on the account, from a get_balance reply. */
-export const readBalance = (x: unknown) => num(findField(x, ["balance", "credits", "points", "available", "total"]));
+/** Credits left on the account, from a get_balance reply (Hi3D calls them available_points). */
+export const readBalance = (x: unknown) => firstNumber(x, ["available_points", "balance", "available_credits", "credits", "points", "available"]);
 
 export const TASK_ID_RE = /^[A-Za-z0-9_-]{6,80}$/;
 export const QUOTE_ID_RE = /^[A-Za-z0-9_.:-]{4,120}$/;
