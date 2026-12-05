@@ -69,10 +69,10 @@ export const VILLAGE_HALL: HallKit = {
   sizeNote:
     "Sizes are estimated from the badminton court painted on the floor in the photo (13.4 × 6.1 m), and height is the clear height under the roof beams. Measure the hall before you rely on them.",
   about:
-    "Drawn in code from one photo, piece by piece: the floor, walls, roof and trusses are shapes at the sizes above, and crops of the photo give the stage end and windows their real look. The court lines are drawn at their real size.",
+    "Rebuilt in 3D code from one photo, piece by piece, at the sizes above: the floor with the court lines at their real size, the walls, roof and trusses, a stage set back into the end wall with folded velvet curtains, doors, exit signs and speakers, and sash windows set into the wall with their curtains.",
   elements: {
-    "stage-end": { id: "stage-end", name: "Stage end wall", modelUrl: null, photoUrl: "/venues/village-hall/stage-end.jpg" },
-    window: { id: "window", name: "Window with curtains", modelUrl: null, photoUrl: "/venues/village-hall/window.jpg" },
+    "stage-end": { id: "stage-end", name: "Stage end wall", modelUrl: null, photoUrl: null },
+    window: { id: "window", name: "Window with curtains", modelUrl: null, photoUrl: null },
     truss: { id: "truss", name: "Roof truss", modelUrl: null, photoUrl: null },
   },
   roofRise: 0.35,
