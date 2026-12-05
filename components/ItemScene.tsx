@@ -61,6 +61,16 @@ export interface ItemSceneProps {
   cameraView?: CameraView;
   /** Extra framing room for a preview shown in a smaller panel. */
   platformPadding?: number;
+  /**
+   * Measuring guides: each item's footprint on the floor and the dashed box of the typed sizes. On unless false; a
+   * footprint still shows when its item is selected or does not fit.
+   */
+  guides?: boolean;
+  /**
+   * Fixed camera (scene metres) used instead of the default view, e.g. the Overview's example hall. maxPolarDeg keeps
+   * it above the room, azimuthDeg keeps it on one side (degrees round the target, 0 = from the guests' end).
+   */
+  pose?: { position: [number, number, number]; target: [number, number, number]; maxPolarDeg?: number; azimuthDeg?: [number, number] };
   /** Buttons over the selected item. Each one shows only when given. */
   onRotate?: (placementId: string) => void;
   onDuplicate?: (placementId: string) => void;
@@ -329,7 +339,13 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       const D = (s.kind === "table" ? s.widthCm : s.depthCm) / 100;
       const span = Math.max(W, D, 1.5);
       const f = itemBounds();
-      if (v === "platform") {
+      const pose = propsRef.current.pose;
+      if (pose && v === "front") {
+        camera.position.set(...pose.position);
+        controls.target.set(...pose.target);
+        if (pose.maxPolarDeg) controls.maxPolarAngle = (pose.maxPolarDeg * Math.PI) / 180;
+        if (pose.azimuthDeg) [controls.minAzimuthAngle, controls.maxAzimuthAngle] = pose.azimuthDeg.map((d) => (d * Math.PI) / 180);
+      } else if (v === "platform") {
         const areas = ctxRef.current?.venue?.fit.areas ?? [];
         const area = areaFor(areas, propsRef.current.activeArea) ?? defaultPlatform(s);
         const size = Math.max(2, area.maxX - area.minX, area.maxZ - area.minZ);
@@ -414,8 +430,13 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
         if (key !== venue.hidden) {
           venue.hidden = key;
           for (const p of venue.parts) p.mesh.visible = !hide.has(p.side);
+          // with the roof aside, cut the walls at the eaves so a gable end does not float over the room
+          renderer.clippingPlanes = hide.has("roof") ? [new THREE.Plane(new THREE.Vector3(0, -1, 0), venue.fit.eaves + 0.02)] : [];
           dirty = true;
         }
+      } else if (renderer.clippingPlanes.length) {
+        renderer.clippingPlanes = []; // the venue model was swapped for a kit or a plain room
+        dirty = true;
       }
       // roof trusses show from inside the hall and step aside once the camera is above the walls
       const kit = ctxRef.current?.kit;
@@ -436,7 +457,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       }
       for (const part of room.children) {
         if (!part.userData.hideInFloorView) continue;
-        const visible = !propsRef.current.platformView;
+        const visible = !propsRef.current.platformView && !(part.userData.guide && propsRef.current.guides === false);
         if (part.visible !== visible) {
           part.visible = visible;
           dirty = true;
@@ -581,7 +602,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       wall.userData.hideInFloorView = true;
       wall.receiveShadow = true;
       // height limit: a line where the ceiling (or the stage's allowed height) is
-      own(rect(W, D, H, "#948e82")).userData.hideInFloorView = true;
+      Object.assign(own(rect(W, D, H, "#948e82")).userData, { hideInFloorView: true, guide: true });
     };
     const token = {};
     venueToken.current = token;
@@ -600,7 +621,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
         own(ring(W / 2, H, "#948e82"));
       } else if (venueUrl) {
         // the measured space as a dashed box, so a model longer or lower than the typed sizes shows it
-        own(rect(W - 0.02, D - 0.02, H, "#948e82")).userData.hideInFloorView = true;
+        Object.assign(own(rect(W - 0.02, D - 0.02, H, "#948e82")).userData, { hideInFloorView: true, guide: true });
         loadModel(venueUrl)
           .then(({ scene }) => {
             if (venueToken.current !== token || ctxRef.current !== c) return;
@@ -635,7 +656,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
         c.scene.add(c.kit.group);
         if (kit.type === "garden") {
           own(rect(W, D, 0.015, "#f4f1e6"));
-        } else own(rect(W - 0.02, D - 0.02, H, "#948e82")).userData.hideInFloorView = true;
+        } else Object.assign(own(rect(W - 0.02, D - 0.02, H, "#948e82")).userData, { hideInFloorView: true, guide: true });
       } else plainRoom();
     }
 
@@ -686,6 +707,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       n.outlineMat.color.set(fits ? SELECTED : BAD);
       n.footprintMat.color.set(fits ? (sel ? SELECTED : FOOT) : BAD);
       n.footprintMat.opacity = sel || !fits ? 1 : 0.55;
+      n.footprint.visible = sel || !fits || props.guides !== false;
     }
     for (const [id, n] of c.nodes) {
       if (seen.has(id)) continue;

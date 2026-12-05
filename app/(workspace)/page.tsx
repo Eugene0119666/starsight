@@ -1,21 +1,12 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
-import dynamic from "next/dynamic";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Box, Camera, ReceiptText } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Box, Camera, ReceiptText } from "lucide-react";
 import { TopBar } from "@/components/TopBar";
 import { EventCard, NewEventButton } from "@/components/EventCards";
+import { ShowcaseHero } from "@/components/ShowcaseHero";
 import { HALL_EVENT_ID } from "@/lib/seed";
 import { useDB } from "@/lib/store";
-import { SAMPLE_HALL } from "@/lib/venue-model";
-import type { Space } from "@/lib/types";
-
-const ItemScene = dynamic(() => import("@/components/ItemScene"), {
-  ssr: false,
-  loading: () => <div className="grid h-full place-items-center text-sm text-muted">Loading the example venue…</div>,
-});
-const hall: Space = { kind: "room", ...SAMPLE_HALL.space, venueModel: SAMPLE_HALL.url };
 
 const steps = [
   { icon: Camera, title: "Build the venue", description: "Upload one front photo and enter the room dimensions." },
@@ -24,10 +15,9 @@ const steps = [
 ];
 
 export default function OverviewPage() {
-  const { events, items } = useDB();
+  const { events } = useDB();
   const recent = [...events].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 3);
   const example = events.find((event) => event.id === HALL_EVENT_ID);
-  const exampleItems = items.filter((item) => example?.placements.some((placement) => placement.itemId === item.id));
 
   return (
     <>
@@ -46,24 +36,7 @@ export default function OverviewPage() {
               {example && <Link href={`/events/${HALL_EVENT_ID}?step=layout`} className="btn-ghost">Try the example <ArrowUpRight className="h-4 w-4" /></Link>}
             </div>
           </div>
-          <div className="relative min-h-[290px] overflow-hidden border-t border-line bg-[#22211d] sm:min-h-[350px] lg:min-h-[440px] lg:border-l lg:border-t-0">
-            <div className="absolute inset-0">
-              <ItemScene
-                space={hall}
-                placements={example?.placements ?? []}
-                items={exampleItems}
-                cameraView="platform"
-                platformView
-                platformPadding={1.65}
-                seating={example ? { guests: 40, aisle: true, tables: { ...example.layout, tableShape: "round", tablePlacements: undefined } } : undefined}
-              />
-            </div>
-            <div className="pointer-events-none absolute right-3 top-3 rounded-lg bg-canvas/85 px-2.5 py-1.5 text-xs text-ink backdrop-blur">Drag to rotate</div>
-            <figure className="pointer-events-none absolute bottom-3 left-3 w-[112px] overflow-hidden rounded-xl border border-white/20 bg-panel shadow-xl sm:w-[145px]">
-              <Image src="/venues/village-hall/stage-end.jpg" alt="Photograph of the example hall stage" width={1024} height={442} className="aspect-[2/1] w-full object-cover" priority unoptimized />
-              <figcaption className="flex items-center justify-between px-2 py-1.5 text-[10px] text-ink"><span>Venue photo</span><ArrowDownRight className="h-3 w-3 text-forest" /></figcaption>
-            </figure>
-          </div>
+          <ShowcaseHero />
         </section>
 
         <ol aria-label="Event workflow" className="mt-5 grid gap-3 md:grid-cols-3">
