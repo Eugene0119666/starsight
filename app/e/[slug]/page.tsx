@@ -6,7 +6,7 @@ import { useCallback, useEffect, useState } from "react";
 import { CalendarDays, CheckCircle2, MapPin, MessageSquare, RefreshCw, Users } from "lucide-react";
 import { Swatches, fmtDate } from "@/components/EventCards";
 import { ItemThumb, sizeText } from "@/components/ItemThumb";
-import { BRAND, STUDIO, styleOf } from "@/lib/styles";
+import { BRAND, styleOf } from "@/lib/styles";
 import { rm, totals } from "@/lib/budget";
 import { fmtSen, itemLines, itemQuote } from "@/lib/quote";
 import { fetchShare, sendFeedback } from "@/lib/share-client";
@@ -113,7 +113,7 @@ export default function ProposalPage() {
         <span className="text-sm font-bold">
           {BRAND}
           <span className="text-sage">.</span>
-          <span className="ml-2 font-normal text-muted">{STUDIO}</span>
+          {snap?.studio && <span className="ml-2 font-normal text-muted">{snap.studio}</span>}
         </span>
         <span className="pill">Event preview · Rev {revision}</span>
       </header>

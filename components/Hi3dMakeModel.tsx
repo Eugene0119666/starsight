@@ -117,7 +117,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
         s: "unavailable",
         message:
           user.role === "admin"
-            ? "Hi3D is not connected yet. Connect it on Admin → Hi3D Connection."
+            ? "Hi3D is not connected yet. Connect it in the admin console under Connections."
             : "Hi3D is not connected right now. Ask an admin to connect the demo Hi3D account.",
       });
     } else {
@@ -182,7 +182,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
             s: "unavailable",
             message:
               user.role === "admin"
-                ? "Hi3D is not connected yet. Connect it on Admin → Hi3D Connection."
+                ? "Hi3D is not connected yet. Connect it in the admin console under Connections."
                 : "Hi3D is not connected right now. Ask an admin to connect the demo Hi3D account.",
           });
         } else {

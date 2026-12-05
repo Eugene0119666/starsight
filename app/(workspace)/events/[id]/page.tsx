@@ -15,7 +15,7 @@ import { PhotoVenueStep } from "@/components/PhotoVenueStep";
 import { SaveTemplateButton } from "@/components/Templates";
 import { Segmented } from "@/components/Segmented";
 import { duplicateEvent, eventStatus, getEvent, patchEvent, slugify, slugTaken, useDB, useHydrated } from "@/lib/store";
-import { STUDIO } from "@/lib/styles";
+import { useAuth } from "@/components/AuthProvider";
 import { defaultLines, newLine, rm, totals } from "@/lib/budget";
 import { checkFit } from "@/lib/fit";
 import { fmtSen, itemQuote, toSen } from "@/lib/quote";
@@ -517,18 +517,14 @@ function MemoryNotice() {
   );
 }
 
-const STUDIO_KEY = "protodrop:studio";
-
 /** Ready-to-send WhatsApp text in English, Bahasa Melayu or Chinese. The price always comes from the quote, never typed. */
 function MessagePanel({ ev, url, totalSen }: { ev: WeddingEvent; url: string; totalSen: number | null }) {
+  const { studio: myStudio, user } = useAuth();
+  const fallback = myStudio || user.name;
   const [lang, setLang] = useState<Lang>("en");
-  const [studio, setStudio] = useState(STUDIO);
+  const [studio, setStudio] = useState(fallback);
   const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    const saved = window.localStorage.getItem(STUDIO_KEY);
-    if (saved) setStudio(saved);
-  }, []);
-  const text = clientMessage(lang, { client: ev.couple, studio: studio.trim() || STUDIO, url, totalSen });
+  const text = clientMessage(lang, { client: ev.couple, studio: studio.trim() || fallback, url, totalSen });
 
   return (
     <div className="mt-4 rounded-2xl border border-line bg-canvas p-4">
@@ -546,10 +542,7 @@ function MessagePanel({ ev, url, totalSen }: { ev: WeddingEvent; url: string; to
         className="field"
         value={studio}
         maxLength={60}
-        onChange={(e) => {
-          setStudio(e.target.value);
-          window.localStorage.setItem(STUDIO_KEY, e.target.value);
-        }}
+        onChange={(e) => setStudio(e.target.value)}
       />
       <textarea readOnly rows={5} className="field mt-3 resize-none font-mono text-xs leading-relaxed" value={text} aria-label="Message preview" />
       <div className="mt-3 flex flex-wrap gap-2">

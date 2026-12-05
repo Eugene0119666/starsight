@@ -24,6 +24,8 @@ export interface ShareSnapshot {
   feedback: Feedback[];
   updatedAt: number;
   revision: number;
+  /** The publishing planner's studio name, added when the guest page reads the link (not stored in the snapshot). */
+  studio?: string;
 }
 
 export const SLUG_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;

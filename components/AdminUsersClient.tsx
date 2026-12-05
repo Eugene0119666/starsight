@@ -78,12 +78,12 @@ export function AdminUsersClient() {
 
   return (
     <>
-      <TopBar crumbs={[{ label: "Workspace", href: "/" }, { label: "Admin" }, { label: "Users & Quotas" }]} badge="Admin" />
+      <TopBar crumbs={[{ label: "Admin console", href: "/admin/users" }, { label: "Users & credits" }]} badge="Admin" />
       <main className="mx-auto max-w-6xl px-6 py-8 lg:px-10">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="flex items-center gap-2.5 text-3xl font-bold tracking-tight">
-              <Users className="h-7 w-7 text-forest" /> Admin · Users & Quotas
+              <Users className="h-7 w-7 text-forest" /> Users & credits
             </h1>
             <p className="mt-1 max-w-2xl text-muted">
               Manage planner & admin access, suspend accounts (revoking active sessions immediately), and grant or reduce internal StarSight generation budgets with recorded reasons.
