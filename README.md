@@ -18,7 +18,7 @@ A planner shows a client the event space in 3D before setup day, using the vendo
 |---|---|---|---|
 | 0 | Items | Vendor adds an item: photo, real size in cm, price (rent or sale), colours, optional 3D model, the photo and model picked from Assets or uploaded there. It waits for review | `app/(workspace)/items/new/page.tsx`, `components/ItemForm.tsx`, `lib/items.ts` |
 | 0 | Item page | Vendor checks it: Approve, Needs a new model, or Reject, with a note. Items with a GLB show the model inside an outline of the typed size, with the size test (width and depth within 10% when scaled by height). Changing size or price sends an approved item back for review | `app/(workspace)/items/[id]/page.tsx`, `components/ModelCheck.tsx`, `lib/model-size.ts` |
-| 1 | Brief & space | Planner fills the brief and picks the space: room, stage wall or round table, with width, depth and height in cm. A room can take a venue look, "Village hall" or "Flower garden", drawn in code around the measured floor (see "A venue from one photo"), or a "Venue model (GLB)": the whole venue as one model, scaled to the measured width, with a report of how far its length and height are from the typed sizes (see "A venue as one model") | `app/(workspace)/events/[id]/page.tsx` (BriefStep, SpaceFields, VenueLook, VenueModelPanel), `lib/venue-kit.ts`, `lib/venue-model.ts` |
+| 1 | Brief & space | Planner fills the brief and picks the space: room, stage wall or round table, with width, depth and height in cm. A room can take a venue look, "Village hall" or "Flower garden", drawn in code around the measured floor (see "A venue from one photo"), or a "Venue model (GLB)": the whole venue as one model, scaled to the measured width, with a report of how far its length and height are from the typed sizes (see "A venue as one model"). **Build from photos** makes that model from one photo per wall, in the browser (see "A venue from wall photos") | `app/(workspace)/events/[id]/page.tsx` (BriefStep, SpaceFields, VenueLook, VenueModelPanel), `lib/venue-kit.ts`, `lib/venue-model.ts`, `components/RoomFromPhotos.tsx`, `lib/room-from-photos.ts` |
 | 2 | Concept | Draft concept from a template, edit the palette, save up to 4 colour themes for the client | same file (ConceptStep, ThemeList), `lib/styles.ts` |
 | 3 | Items | Add approved items, drag them on a top view or in a 3D view, both to scale, rotate, set quantity and tint. The 3D view loads each item's Hi3D GLB (stand-in shapes for items without one), has overview, eye-level and top cameras, and can capture views for the client. With a venue model the walls facing the camera and the roof step aside, items go on an area (floor, stage, lawn) and stay on it, and buttons above the selected item rotate, copy or remove it. Each item gets a fit badge, e.g. "Too wide by 20 cm" | `components/ItemsStep.tsx`, `components/SpacePlan.tsx`, `components/ItemScene.tsx`, `components/FitBadge.tsx`, `lib/fit.ts` |
 | 4 | Layout | Procedural 3D venue (three.js), live colours, capture views for the client. Not to scale | same file (LayoutStep), `components/VenueScene.tsx` |
@@ -73,6 +73,7 @@ protodrop/
 │   ├── ModelCheck.tsx                  B  model preview and size test on the item page
 │   ├── Hi3dConnect.tsx                 B  Hi3D connection card on the Assets page
 │   ├── Hi3dMakeModel.tsx               B  "Make 3D model with Hi3D" on the item page: up to 4 pictures, video frames, description
+│   ├── RoomFromPhotos.tsx              B  "Build from photos" on the brief: a photo per wall, drag its corners, build the venue
 │   ├── VenueScene.tsx                  B  procedural 3D venue (step 4, not to scale)
 │   └── Stepper.tsx, Sidebar.tsx, TopBar.tsx, EventCards.tsx, PaletteEditor.tsx, Segmented.tsx
 ├── lib/
@@ -82,6 +83,8 @@ protodrop/
 │   ├── venue-kit.ts                    B  venue kits: hall pieces and garden layout for a measured space
 │   ├── venue-model.ts                  B  venue as one GLB: scale to width, size report, wall sides, areas (no three.js)
 │   ├── venue-load.ts                   B  reads a loaded venue's parts and fits it (browser)
+│   ├── room-from-photos.ts             B  venue from wall photos in code: room plan, perspective straightening (no three.js)
+│   ├── room-build.ts                   B  straightens the photos and exports the room as a GLB (browser)
 │   ├── video-frames.ts                 B  picks sharp, different frames from a video for Hi3D
 │   ├── glb.ts                          B  shared GLB loader and cache (paths and asset references)
 │   ├── assets.ts                       B  asset rules: references, upload limits, which items use a model
@@ -232,7 +235,24 @@ From Jinyang's scene editor (`scene-editor/`, merged with his commits). Pick **V
 - **Cutaway:** parts named `Front wall …`, `Rear wall …`, `Left wall …`, `Right wall …` and `Roof …` (his naming) hide when the camera is outside that wall or above the walls, so the overview looks into the venue like a doll's house and the eye-level view sees through the near wall. Unnamed parts set in a wall (windows, drapes) go with that wall, and unnamed parts above the walls (trusses, lights) go with the roof. A model in one piece (a scan, a Hi3D venue) has nothing to hide and shows whole. Tick off **Cutaway** to see it all.
 - **Areas:** parts named floor, ground, stage, platform, deck, lawn or grass, flat and at least 45 cm each way, become areas to place items on. The widest part sets an area's height (so a speaker hung on the stage wall does not lift the stage), the floor is pulled in from the walls and stops at a stage that runs across one end. With no named ground, most of the room is used, as in his editor. In step 3, **Place on** picks the area new items go on, **Move selected here** moves the selected item, items stand on their area's top and stay on it when dragged.
 - **Client page:** the venue model is sent with the proposal like the items' models, and only a built-in file or an uploaded asset is accepted.
-- **Not ported:** his photo-to-scene step (`Scene Builder - Photos to 3D.html`, `visual_layout.py`) needs a Codex CLI signed in on the same computer, so it stays a local tool. His scale handle is left out because item sizes are the vendor's measured sizes.
+- **Replaced:** his photo-to-scene step (`Scene Builder - Photos to 3D.html`, `visual_layout.py`) sends the photos to a vision model through a signed-in Codex CLI. The app does the same job in code instead (next section). His scale handle is left out because item sizes are the vendor's measured sizes.
+
+## A venue from wall photos
+
+Under **Venue model (GLB)**, **Build from photos** builds the venue in the browser, with no AI call, no upload and no credits. The same photos and corners always give the same model.
+
+1. Type the measured width, depth and height above (at least 2 × 2 m and 1.5 m high).
+2. Add one photo per wall, taken standing in the hall: the far wall (the stage end), the entrance wall, and the left and right walls as seen from the entrance. A wall with no photo takes the mean colour of the others.
+3. Drag the two amber dots to where the wall meets the floor and the two blue dots to where it meets the ceiling. A corner the photo cuts off can sit just past its edge, and the arrow keys nudge a selected dot. Beside the photo, the wall is shown straightened at its real shape.
+4. Choose whether there is a stage across the far wall, and its depth and height (50 cm deep at least, 10 to 150 cm high).
+5. **Build the venue** saves a GLB to Assets (about 250 KB with three photos) and uses it as the venue model.
+
+How it works (`lib/room-from-photos.ts`, tested in `tests/room-from-photos.test.ts`):
+
+- **Room:** a floor, four 10 cm walls standing inside the measured size, a ceiling and the stage, named as in his editor (`Front wall`, `Rear wall`, `Left wall`, `Right wall`, `Roof ceiling`, `Floor boards`, `Stage platform`). The cutaway, the areas (floor stopping at the stage) and the size report above then work unchanged, and the model is exactly the typed size.
+- **Straightening:** the four dots fix a perspective map (homography) from the wall's rectangle to the photo. Each pixel of the wall picture is read from the photo through that map with bilinear smoothing, at up to 1536 px on the long side, and laid as a JPEG on the inside of the wall.
+- **Colours:** each wall's colour is its photo's mean inside the dots. Floor and ceiling colours come from just below the floor line and just above the ceiling line.
+- Photos and corners stay while the page is open, so moving between steps keeps them. The built GLB is what lasts.
 
 ## Known limits
 
@@ -243,6 +263,7 @@ From Jinyang's scene editor (`scene-editor/`, merged with his commits). Pick **V
 - The 3D venue in step 4 is procedural and not to scale. The top view and the 3D view in step 3 are to scale.
 - The 3D view shows one unit of each placement, and does not check whether items overlap.
 - On a venue model, the fit badge checks the typed space, not the area: an item deeper than the stage is centred on it and shows as outside the space.
+- A venue from wall photos is a box: walls are flat pictures, so doors, windows and a stage recess have no depth, and the floor is one colour. A slanted roof, columns or an L-shaped hall are not modelled. A photo that shows only part of a wall is stretched over the whole wall. Wall photos are not saved after a reload.
 - Only the pelamin has a Hi3D model, made from a simulated picture. Hi3D returns a whole set as one mesh, so its parts cannot be moved separately.
 - Tint recolours the whole model: shading comes from the model, colour from the tint.
 - The asset library is kept per browser. Another laptop starts with an empty library, and clearing site data empties it. Models sent with a client link are kept with the page: in server memory without a database (cleared on restart, 30 MB each, 300 MB in all), else in Blob or `.data/files`.

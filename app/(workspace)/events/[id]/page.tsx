@@ -35,6 +35,7 @@ import { Stepper } from "@/components/Stepper";
 import { Swatches, fmtDate } from "@/components/EventCards";
 import { PaletteEditor } from "@/components/PaletteEditor";
 import { ItemsStep } from "@/components/ItemsStep";
+import { RoomFromPhotos } from "@/components/RoomFromPhotos";
 import { Segmented } from "@/components/Segmented";
 import { AssetPicker, useUpload } from "@/components/AssetPicker";
 import type { VenueSceneHandle } from "@/components/VenueScene";
@@ -400,7 +401,7 @@ function SpaceFields({ ev, update }: Omit<StepProps, "next">) {
           Each size must be between {SPACE_MIN} and {SPACE_MAX} cm.
         </p>
       )}
-      {sp.kind === "room" && <VenueLook sp={sp} update={update} />}
+      {sp.kind === "room" && <VenueLook sp={sp} eventId={ev.id} name={ev.venueName || ev.couple} update={update} />}
     </div>
   );
 }
@@ -416,7 +417,7 @@ const LOOKS: { v: Look; label: string }[] = [
  * How the space is drawn in 3D: a plain room, a venue built in code from one photo around the measured floor, or the
  * whole venue as one GLB (the sample hall from Jinyang's editor, or the planner's own), scaled to the measured width.
  */
-function VenueLook({ sp, update }: { sp: Space; update: StepProps["update"] }) {
+function VenueLook({ sp, eventId, name, update }: { sp: Space; eventId: string; name: string; update: StepProps["update"] }) {
   const kit = kitOf(sp);
   const model = venueModelOf(sp);
   const look: Look = model ? "model" : (kit?.id ?? "plain");
@@ -443,15 +444,19 @@ function VenueLook({ sp, update }: { sp: Space; update: StepProps["update"] }) {
           {kit.about} {kit.sizeNote}
         </p>
       )}
-      {model && <VenueModelPanel sp={sp} model={model} update={update} />}
+      {model && <VenueModelPanel sp={sp} model={model} eventId={eventId} name={name} update={update} />}
     </div>
   );
 }
 
-/** The venue model: which GLB, and how its length and height compare with the typed sizes once it is scaled to the width. */
-function VenueModelPanel({ sp, model, update }: { sp: Space; model: string; update: StepProps["update"] }) {
+/**
+ * The venue model: which GLB, and how its length and height compare with the typed sizes once it is scaled to the
+ * width. The planner can also build one from wall photos (components/RoomFromPhotos).
+ */
+function VenueModelPanel({ sp, model, eventId, name: venueName, update }: { sp: Space; model: string; eventId: string; name: string; update: StepProps["update"] }) {
   const lib = useAssets();
   const [picking, setPicking] = useState(false);
+  const [fromPhotos, setFromPhotos] = useState(false);
   const [state, setState] = useState<{ key: string; fit: VenueFit | null; error: string | null } | null>(null);
   const key = `${model}|${sp.widthCm}`;
   useEffect(() => {
@@ -488,8 +493,14 @@ function VenueModelPanel({ sp, model, update }: { sp: Space; model: string; upda
           <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={() => setPicking(true)}>
             <FolderOpen className="h-3.5 w-3.5" /> Pick another model
           </button>
+          {!fromPhotos && (
+            <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={() => setFromPhotos(true)}>
+              <Camera className="h-3.5 w-3.5" /> Build from photos
+            </button>
+          )}
         </div>
       </div>
+      {fromPhotos && <RoomFromPhotos draftKey={eventId} sp={sp} name={venueName} onBuilt={(ref) => update({ space: { ...sp, venueModel: ref } })} onClose={() => setFromPhotos(false)} />}
       {!now && <p className="mt-2 text-muted">Reading the model…</p>}
       {now?.error && <p className="mt-2 text-red-300">This model cannot be used as a venue: {now.error}</p>}
       {fit && off && (
