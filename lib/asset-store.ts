@@ -1,14 +1,16 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
-import { assetIdFromHash, cleanName, isGlb, modelRefOf, nameFromFile, uploadKind, type Asset } from "./assets";
+import { cleanName, isGlb, modelRefOf, nameFromFile, uploadKind, type Asset } from "./assets";
 import { shrinkImage } from "./image";
-import { sha256Hex } from "./sha256";
 
 /**
- * The asset library in this browser. Files live in IndexedDB, which holds far more than localStorage, so a 3D
- * model fits; built-in models come from public/models. Nothing leaves the browser except the models a published
- * proposal uses (see lib/share-client.ts). Clearing site data empties the library.
+ * Owner-scoped private asset library backed by `/api/assets` (stored in Neon / Vercel Private Blob / local private files).
+ *
+ * - Another device signed into the same account immediately sees all uploaded photos and 3D models.
+ * - Private assets are served strictly via authenticated `/api/assets/[id]/content` (never public Blob).
+ * - Built-in models still come from `public/models` via authenticated `/api/models`.
+ * - Legacy IndexedDB (`protodrop-assets`) is read ONLY when the signed-in user explicitly runs legacy import.
  */
 
 export class AssetError extends Error {}
@@ -17,7 +19,6 @@ export interface AssetLibrary {
   uploads: Asset[];
   builtIn: Asset[];
   ready: boolean;
-  /** Set when this browser cannot keep files, for example some private windows. */
   error: string | null;
 }
 
@@ -25,49 +26,27 @@ const EMPTY: AssetLibrary = { uploads: [], builtIn: [], ready: false, error: nul
 let snap: AssetLibrary = EMPTY;
 const subs = new Set<() => void>();
 let loading: Promise<void> | null = null;
+let loadedForUser: string | null = null;
 
 const emit = (next: Partial<AssetLibrary>) => {
   snap = { ...snap, ...next };
   subs.forEach((f) => f());
 };
 
-/* ───────── IndexedDB ───────── */
-
-const DB_NAME = "protodrop-assets";
-let dbp: Promise<IDBDatabase> | null = null;
-
-function db(): Promise<IDBDatabase> {
-  dbp ??= new Promise((resolve, reject) => {
-    if (typeof indexedDB === "undefined") return reject(new Error("no IndexedDB"));
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const d = req.result;
-      d.createObjectStore("meta", { keyPath: "id" });
-      d.createObjectStore("blobs");
-      d.createObjectStore("thumbs"); // pictures of the built-in models, keyed by path and size
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-  dbp.catch(() => (dbp = null));
-  return dbp;
+export function clearAssetClientState() {
+  loadedForUser = null;
+  loading = null;
+  snap = EMPTY;
+  subs.forEach((f) => f());
 }
 
-const done = <T,>(req: IDBRequest<T>) =>
-  new Promise<T>((resolve, reject) => {
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-
-const committed = (t: IDBTransaction) =>
-  new Promise<void>((resolve, reject) => {
-    t.oncomplete = () => resolve();
-    t.onerror = () => reject(t.error);
-    t.onabort = () => reject(t.error ?? new Error("aborted"));
-  });
-
-async function store(name: "meta" | "blobs" | "thumbs", mode: IDBTransactionMode = "readonly") {
-  return (await db()).transaction(name, mode).objectStore(name);
+export function setAssetClientUser(userId: string | null) {
+  if (loadedForUser !== userId) {
+    loadedForUser = userId;
+    loading = null;
+    snap = EMPTY;
+    subs.forEach((f) => f());
+  }
 }
 
 /* ───────── reading ───────── */
@@ -92,16 +71,23 @@ async function fetchBuiltIn(): Promise<Asset[]> {
   }
 }
 
+async function fetchUserUploads(): Promise<Asset[]> {
+  const r = await fetch("/api/assets", { cache: "no-store" });
+  if (!r.ok) throw new Error("Could not load your assets.");
+  const { assets } = (await r.json()) as { assets: Asset[] };
+  return Array.isArray(assets) ? assets : [];
+}
+
 /** Load the library once (or again with force). */
 export function loadAssets(force = false): Promise<void> {
   if (loading && !force) return loading;
   loading = (async () => {
     const builtIn = await fetchBuiltIn();
     try {
-      const uploads = (await done((await store("meta")).getAll())) as Asset[];
+      const uploads = await fetchUserUploads();
       emit({ uploads: uploads.sort((a, b) => b.createdAt - a.createdAt), builtIn, ready: true, error: null });
     } catch {
-      emit({ builtIn, ready: true, error: "This browser cannot keep assets here (a private window, or storage is off)." });
+      emit({ builtIn, ready: true, error: "Could not load your private assets from the server." });
     }
   })();
   return loading;
@@ -124,17 +110,22 @@ export function useAssets(): AssetLibrary {
 }
 
 /** The asset an item's model reference points at, if the library has it. */
-export const findModel = (lib: AssetLibrary, ref: string | null) => (ref ? [...lib.uploads, ...lib.builtIn].find((a) => a.kind === "model" && modelRefOf(a) === ref) : undefined);
+export const findModel = (lib: AssetLibrary, ref: string | null) =>
+  ref ? [...lib.uploads, ...lib.builtIn].find((a) => a.kind === "model" && modelRefOf(a) === ref) : undefined;
+
+export const privateAssetContentUrl = (id: string) => `/api/assets/${encodeURIComponent(id)}/content`;
 
 async function blobOf(id: string): Promise<Blob | null> {
   try {
-    return ((await done((await store("blobs")).get(id))) as Blob | undefined) ?? null;
+    const r = await fetch(privateAssetContentUrl(id), { cache: "no-store" });
+    if (!r.ok) return null;
+    return await r.blob();
   } catch {
     return null;
   }
 }
 
-/** A saved photo as a data URL, ready to copy into an item or event. */
+/** A saved private photo as a data URL, ready to copy into an item or event. */
 export async function photoDataUrl(id: string): Promise<string | null> {
   const b = await blobOf(id);
   if (!b) return null;
@@ -146,40 +137,24 @@ export async function photoDataUrl(id: string): Promise<string | null> {
   });
 }
 
-const objectUrls = new Map<string, string>();
-
-/** A URL three.js can load a saved model from, for as long as the page is open. */
+/** Same-origin authenticated URL three.js can load the signed-in owner's private model from. */
 export async function modelObjectUrl(id: string): Promise<string | null> {
-  const cached = objectUrls.get(id);
-  if (cached) return cached;
-  const b = await blobOf(id);
-  if (!b) return null;
-  const url = URL.createObjectURL(b);
-  objectUrls.set(id, url);
-  return url;
+  return privateAssetContentUrl(id);
 }
 
 export const modelBlob = blobOf;
 
 const thumbJobs = new Map<string, Promise<string | null>>();
 
-/** A picture of a built-in model, drawn once and kept. */
+/** A picture of a built-in model, drawn once per session. */
 export function builtInThumb(a: Asset): Promise<string | null> {
   const key = `${a.id}|${a.bytes}`;
   let job = thumbJobs.get(key);
   if (!job) {
     job = (async () => {
       try {
-        const kept = (await done((await store("thumbs")).get(key))) as string | undefined;
-        if (kept) return kept;
-      } catch {
-        /* draw it anyway */
-      }
-      try {
         const { renderModelThumb } = await import("./model-thumb");
-        const pic = await renderModelThumb(a.id);
-        void store("thumbs", "readwrite").then((s) => s.put(pic, key)).catch(() => {});
-        return pic;
+        return await renderModelThumb(a.id);
       } catch {
         return null;
       }
@@ -201,8 +176,8 @@ function dataUrlToBlob(dataUrl: string): Blob {
 }
 
 /**
- * Add a photo or GLB to the library. Photos are resized to 900 px first, as everywhere else in the app.
- * Adding the same file again returns the saved one. For a photo, `dataUrl` is ready to put on an item.
+ * Add a photo or GLB to the authenticated user's private asset library.
+ * Photos are resized to 900 px first; models are validated as GLB and thumbnailed before uploading.
  */
 export async function addFile(file: File): Promise<{ asset: Asset; dataUrl: string | null; existed: boolean }> {
   const k = uploadKind(file);
@@ -222,16 +197,10 @@ export async function addFile(file: File): Promise<{ asset: Asset; dataUrl: stri
   }
   const bytes = new Uint8Array(await blob.arrayBuffer());
   if (k.kind === "model" && !isGlb(bytes)) throw new AssetError("That file is not a GLB 3D model.");
-  const id = assetIdFromHash(await sha256Hex(bytes));
 
-  await loadAssets();
-  if (snap.error) throw new AssetError(snap.error);
-  const existing = snap.uploads.find((a) => a.id === id);
-  if (existing) return { asset: existing, dataUrl, existed: true };
-
-  let thumb: string;
+  let thumb: string | null = null;
   if (k.kind === "photo") {
-    thumb = await shrinkImage(blob, 240, 0.8);
+    thumb = await shrinkImage(blob, 240, 0.8).catch(() => null);
   } else {
     const url = URL.createObjectURL(blob);
     try {
@@ -244,37 +213,94 @@ export async function addFile(file: File): Promise<{ asset: Asset; dataUrl: stri
     }
   }
 
-  const asset: Asset = { id, kind: k.kind, name: nameFromFile(file.name), mime: blob.type, bytes: bytes.length, createdAt: Date.now(), thumb, builtIn: false };
-  try {
-    const t = (await db()).transaction(["meta", "blobs"], "readwrite");
-    t.objectStore("meta").put(asset);
-    t.objectStore("blobs").put(blob, id);
-    await committed(t);
-  } catch {
-    throw new AssetError("The browser has no room for that file. Delete some assets and try again.");
+  const form = new FormData();
+  form.set("file", new File([blob], file.name, { type: blob.type }));
+  form.set("kind", k.kind);
+  form.set("name", nameFromFile(file.name));
+  if (thumb) form.set("thumb", thumb);
+
+  const r = await fetch("/api/assets", { method: "POST", body: form });
+  if (!r.ok) {
+    const b = (await r.json().catch(() => null)) as { message?: string } | null;
+    throw new AssetError(b?.message ?? "Could not upload that asset.");
   }
-  // ask the browser not to clear the library when space runs low
-  void navigator.storage?.persist?.().catch(() => {});
-  emit({ uploads: [asset, ...snap.uploads] });
-  return { asset, dataUrl, existed: false };
+  const result = (await r.json()) as { asset: Asset; existed: boolean };
+  if (!result.existed) {
+    emit({ uploads: [result.asset, ...snap.uploads.filter((x) => x.id !== result.asset.id)] });
+  }
+  return { asset: result.asset, dataUrl, existed: result.existed };
 }
 
 export async function renameAsset(id: string, name: string): Promise<void> {
   const clean = cleanName(name);
   const a = snap.uploads.find((x) => x.id === id);
   if (!clean || !a || a.name === clean) return;
-  const next = { ...a, name: clean };
-  await done((await store("meta", "readwrite")).put(next));
-  emit({ uploads: snap.uploads.map((x) => (x.id === id ? next : x)) });
+  const r = await fetch(`/api/assets/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name: clean }),
+  });
+  if (!r.ok) return;
+  const { asset } = (await r.json()) as { asset: Asset };
+  emit({ uploads: snap.uploads.map((x) => (x.id === id ? asset : x)) });
 }
 
 export async function deleteAsset(id: string): Promise<void> {
-  const t = (await db()).transaction(["meta", "blobs"], "readwrite");
-  t.objectStore("meta").delete(id);
-  t.objectStore("blobs").delete(id);
-  await committed(t);
-  const url = objectUrls.get(id);
-  if (url) URL.revokeObjectURL(url);
-  objectUrls.delete(id);
+  const r = await fetch(`/api/assets/${encodeURIComponent(id)}`, { method: "DELETE" });
+  if (!r.ok) {
+    const b = (await r.json().catch(() => null)) as { message?: string } | null;
+    throw new AssetError(b?.message ?? "Could not delete asset.");
+  }
   emit({ uploads: snap.uploads.filter((x) => x.id !== id) });
+}
+
+/* ───────── explicit legacy IndexedDB import ───────── */
+
+const LEGACY_IDB_NAME = "protodrop-assets";
+
+/** Upload any photos or GLBs stored in legacy browser IndexedDB into the signed-in user's private server library. */
+export async function importLegacyIndexedDbAssets(): Promise<number> {
+  if (typeof indexedDB === "undefined") return 0;
+  try {
+    const db = await new Promise<IDBDatabase | null>((resolve) => {
+      const req = indexedDB.open(LEGACY_IDB_NAME, 1);
+      req.onupgradeneeded = () => {
+        req.transaction?.abort();
+        resolve(null);
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    });
+    if (!db || !db.objectStoreNames.contains("meta") || !db.objectStoreNames.contains("blobs")) return 0;
+    const metas = await new Promise<Asset[]>((resolve, reject) => {
+      const req = db.transaction("meta", "readonly").objectStore("meta").getAll();
+      req.onsuccess = () => resolve((req.result as Asset[]) ?? []);
+      req.onerror = () => reject(req.error);
+    });
+    let imported = 0;
+    for (const meta of metas) {
+      const blob = await new Promise<Blob | undefined>((resolve, reject) => {
+        const req = db.transaction("blobs", "readonly").objectStore("blobs").get(meta.id);
+        req.onsuccess = () => resolve(req.result as Blob | undefined);
+        req.onerror = () => reject(req.error);
+      });
+      if (!blob) continue;
+      const ext = meta.kind === "model" ? "glb" : "jpg";
+      const form = new FormData();
+      form.set("file", new File([blob], `${meta.name}.${ext}`, { type: meta.mime }));
+      form.set("kind", meta.kind);
+      form.set("name", meta.name);
+      if (meta.thumb) form.set("thumb", meta.thumb);
+      const r = await fetch("/api/assets", { method: "POST", body: form });
+      if (r.ok) {
+        const res = (await r.json()) as { existed?: boolean };
+        if (!res.existed) imported++;
+      }
+    }
+    db.close();
+    await loadAssets(true);
+    return imported;
+  } catch {
+    return 0;
+  }
 }

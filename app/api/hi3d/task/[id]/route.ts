@@ -1,12 +1,16 @@
 import { NextResponse } from "next/server";
 import { TASK_ID_RE } from "@/lib/hi3d/core";
-import { fail, guarded, noStore } from "@/lib/hi3d/http";
-import { taskState } from "@/lib/hi3d/server";
+import { fail, guardedUser, noStore } from "@/lib/hi3d/http";
+import { taskStateForUser } from "@/lib/hi3d/server";
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/** How far along Hi3D is with a model, and when to ask again. Free. */
+/** GET /api/hi3d/task/[id] — Poll task status strictly for the initiating owner (or an admin). */
 export async function GET(req: Request, ctx: Ctx) {
   const { id } = await ctx.params;
-  return guarded(req, async () => (TASK_ID_RE.test(id) ? NextResponse.json(await taskState(id), { headers: noStore }) : fail(400, "bad_task", "Unknown task.")));
+  return guardedUser(req, async (user) =>
+    TASK_ID_RE.test(id)
+      ? NextResponse.json(await taskStateForUser(user, id), { headers: noStore })
+      : fail(400, "bad_task", "Unknown task."),
+  );
 }

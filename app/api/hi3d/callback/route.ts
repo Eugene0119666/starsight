@@ -1,15 +1,31 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { requireApiAdmin } from "@/lib/auth/guards";
 import { Hi3dError } from "@/lib/hi3d/core";
 import { publicOrigin } from "@/lib/hi3d/http";
 import { finishSignIn } from "@/lib/hi3d/server";
 
 /**
- * Hi3D sends the planner back here after they sign in. No admin key is needed: the one-time state value proves this
- * is the sign-in the app started.
+ * GET /api/hi3d/callback
+ * Admin-only OAuth callback for Hi3D MCP. Requires an active admin session matching the admin
+ * who initiated Connect Hi3D, and consumes the one-time OAuth state atomically before token exchange.
  */
 export async function GET(req: NextRequest) {
+  const origin = publicOrigin(req);
+  const auth = await requireApiAdmin(req);
+  if (!auth.ok) {
+    const status = auth.response.status;
+    if (status === 401) {
+      const login = new URL("/login", origin);
+      login.searchParams.set("next", "/admin/hi3d");
+      return NextResponse.redirect(login);
+    }
+    const denied = new URL("/", origin);
+    denied.searchParams.set("error", "admin_required");
+    return NextResponse.redirect(denied);
+  }
+
   const q = req.nextUrl.searchParams;
-  const back = new URL("/assets", publicOrigin(req));
+  const back = new URL("/admin/hi3d", origin);
   const code = q.get("code");
   const state = q.get("state");
   if (q.get("error") || !code || !state) {
@@ -17,7 +33,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.redirect(back);
   }
   try {
-    await finishSignIn(code.slice(0, 2000), state.slice(0, 200));
+    await finishSignIn(code.slice(0, 2000), state.slice(0, 200), auth.user.id);
     back.searchParams.set("hi3d", "connected");
   } catch (e) {
     back.searchParams.set("hi3d", "failed");

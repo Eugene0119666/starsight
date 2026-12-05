@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server";
-import { guarded, noStore } from "@/lib/hi3d/http";
+import { guardedAdmin, noStore } from "@/lib/hi3d/http";
 import { disconnect } from "@/lib/hi3d/server";
 
-/** POST: forget the Hi3D sign-in on this server and ask Hi3D to cancel it. */
+/** POST /api/hi3d/disconnect — Admin-only. Revokes and removes the server-side encrypted Hi3D sign-in. */
 export async function POST(req: Request) {
-  return guarded(req, async () => {
+  return guardedAdmin(req, async () => {
     await disconnect();
     return NextResponse.json({ ok: true }, { headers: noStore });
   });

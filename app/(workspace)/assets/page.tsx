@@ -2,12 +2,12 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { Loader2, Pencil, Plus, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { Coins, Loader2, Pencil, Plus, Shield, Trash2, TriangleAlert, Upload } from "lucide-react";
 import { TopBar } from "@/components/TopBar";
 import { Segmented } from "@/components/Segmented";
 import { AssetThumb } from "@/components/AssetThumb";
 import { useUpload } from "@/components/AssetPicker";
-import { Hi3dConnect } from "@/components/Hi3dConnect";
+import { useAuth } from "@/components/AuthProvider";
 import { deleteAsset, renameAsset, useAssets } from "@/lib/asset-store";
 import { MODEL_WARN_BYTES, NAME_MAX, fmtBytes, itemsUsingModel, modelRefOf, type Asset, type AssetKind } from "@/lib/assets";
 import { useDB } from "@/lib/store";
@@ -15,10 +15,11 @@ import { useDB } from "@/lib/store";
 type Filter = "all" | AssetKind;
 
 /**
- * The asset library: photos and 3D models added once and picked again for any item or event. Files stay in this
- * browser; built-in models come from the app's public/models folder.
+ * Owner-scoped private asset library: photos and 3D models synced to the signed-in planner's account.
+ * Private files remain private until explicitly referenced by a published client proposal.
  */
 export default function AssetsPage() {
+  const { user, credits } = useAuth();
   const lib = useAssets();
   const db = useDB();
   const [filter, setFilter] = useState<Filter>("all");
@@ -36,7 +37,7 @@ export default function AssetsPage() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-3xl font-bold tracking-tight">Assets</h1>
-            <p className="mt-1 max-w-2xl text-muted">Photos and 3D models you have added. Add a file once, then pick it for any item or event without uploading it again.</p>
+            <p className="mt-1 max-w-2xl text-muted">Private photos and 3D models synced to your account. Add a file once, then pick it for any item or event across devices.</p>
           </div>
           <button type="button" className="btn-primary" disabled={busy} onClick={() => fileRef.current?.click()}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} {busy ? "Adding…" : "Add photos or models"}
@@ -55,7 +56,27 @@ export default function AssetsPage() {
           />
         </div>
 
-        <Hi3dConnect />
+        <section className="card mt-6 flex flex-wrap items-center justify-between gap-4 p-5">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Coins className="h-4 w-4 text-forest" /> Your 3D generation quota
+            </div>
+            <p className="mt-1 text-xs text-muted">
+              Available: <strong className="text-ink">{credits.available}</strong> · Reserved: <strong className="text-ink">{credits.reserved}</strong> · Used:{" "}
+              <strong className="text-ink">{credits.used}</strong> (of {credits.allowance} allocated). Generate models from any item page using Hi3D’s live quote.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/credits" className="btn-ghost px-3 py-2 text-xs">
+              View balance & history
+            </Link>
+            {user.role === "admin" && (
+              <Link href="/admin/hi3d" className="btn-ghost px-3 py-2 text-xs">
+                <Shield className="h-3.5 w-3.5 text-forest" /> Admin Hi3D settings
+              </Link>
+            )}
+          </div>
+        </section>
 
         <div
           onDragOver={(e) => e.preventDefault()}
@@ -92,8 +113,7 @@ export default function AssetsPage() {
         {!lib.ready && <p className="mt-2 text-sm text-muted">Loading your assets…</p>}
 
         <p className="mt-8 max-w-3xl text-xs leading-relaxed text-muted">
-          Uploaded files stay in this browser. When you publish a client link, the 3D models it uses are copied to the app server so the client’s phone can show them. Photos are copied into each item or
-          event that uses them, so deleting a photo here changes nothing else.
+          Uploaded assets are stored privately for your signed-in account and synced across devices. Draft files never enter public storage; only 3D models explicitly referenced by a published proposal are published for the guest preview link.
         </p>
       </main>
     </>
@@ -104,6 +124,7 @@ function AssetCard({ asset: a, usedBy }: { asset: Asset; usedBy: string[] }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState(a.name);
   const [confirm, setConfirm] = useState(false);
+  const [delErr, setDelErr] = useState<string | null>(null);
   const newItem = a.kind === "photo" ? `/items/new?photo=${a.id}` : `/items/new?model=${encodeURIComponent(modelRefOf(a))}`;
 
   return (
@@ -118,22 +139,29 @@ function AssetCard({ asset: a, usedBy }: { asset: Asset; usedBy: string[] }) {
                 void renameAsset(a.id, name).then(() => setEditing(false));
               }}
             >
-              <input autoFocus aria-label="Asset name" className="field py-1.5" maxLength={NAME_MAX} value={name} onChange={(e) => setName(e.target.value)} onBlur={() => void renameAsset(a.id, name).then(() => setEditing(false))} />
+              <input
+                autoFocus
+                aria-label="Asset name"
+                className="field py-1.5"
+                maxLength={NAME_MAX}
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                onBlur={() => void renameAsset(a.id, name).then(() => setEditing(false))}
+              />
             </form>
           ) : (
             <div className="truncate font-semibold">{a.name}</div>
           )}
           <div className="mt-0.5 text-xs text-muted">
-            {a.kind === "photo" ? "Photo" : "3D model"} · {fmtBytes(a.bytes)} · {a.builtIn ? "Built in" : "Uploaded"}
+            {a.kind === "photo" ? "Photo" : "3D model"} · {fmtBytes(a.bytes)} · {a.builtIn ? "Built in" : "Private upload"}
           </div>
-          {a.kind === "model" && (
-            <div className="mt-1 text-xs text-muted">{usedBy.length ? `Used by ${usedBy.join(", ")}` : "Not used by any item"}</div>
-          )}
+          {a.kind === "model" && <div className="mt-1 text-xs text-muted">{usedBy.length ? `Used by ${usedBy.join(", ")}` : "Not used by any item"}</div>}
           {a.kind === "model" && a.bytes > MODEL_WARN_BYTES && (
             <div className="mt-1 flex items-center gap-1 text-xs text-amber-300">
               <TriangleAlert className="h-3.5 w-3.5" /> Large: phones may be slow. Shrink it with npm run shrink-model.
             </div>
           )}
+          {delErr && <p className="mt-1 text-xs text-red-400">{delErr}</p>}
         </div>
       </div>
 
@@ -150,11 +178,22 @@ function AssetCard({ asset: a, usedBy }: { asset: Asset; usedBy: string[] }) {
           (confirm ? (
             <span className="flex items-center gap-2 text-xs">
               {usedBy.length ? (
-                <span className="text-red-300">Used by {usedBy.length === 1 ? "an item" : `${usedBy.length} items`}. Pick another model for {usedBy.length === 1 ? "it" : "them"} first.</span>
+                <span className="text-red-300">
+                  Used by {usedBy.length === 1 ? "an item" : `${usedBy.length} items`}. Pick another model for {usedBy.length === 1 ? "it" : "them"} first.
+                </span>
               ) : (
                 <>
-                  <span className="text-red-300">Delete from this browser?</span>
-                  <button type="button" className="font-semibold text-red-300 hover:underline" onClick={() => void deleteAsset(a.id)}>
+                  <span className="text-red-300">Delete from your account?</span>
+                  <button
+                    type="button"
+                    className="font-semibold text-red-300 hover:underline"
+                    onClick={() =>
+                      void deleteAsset(a.id).catch((e) => {
+                        setDelErr(e instanceof Error ? e.message : "Could not delete.");
+                        setConfirm(false);
+                      })
+                    }
+                  >
                     Delete
                   </button>
                 </>

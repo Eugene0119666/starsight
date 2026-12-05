@@ -146,7 +146,7 @@ export default function OverviewPage() {
         </div>
 
         <p className="mt-10 flex items-center gap-2 text-xs text-muted">
-          <Send className="h-3.5 w-3.5" /> Demo workspace: events and items are saved in this browser. Client pages are served from the app server while it runs.
+          <Send className="h-3.5 w-3.5" /> Private synced workspace: your draft events, items, and uploaded assets stay private to your account across devices until you publish a client link.
         </p>
       </main>
     </>

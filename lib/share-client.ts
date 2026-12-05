@@ -5,26 +5,35 @@ import { mergeFeedback } from "./store";
 import type { ShareSnapshot } from "./share-server";
 import type { Feedback, Item, WeddingEvent } from "./types";
 
-/** Talks to app/api/share. Used by the planner (publish, keep in sync, pull responses) and the client page. */
+/** Talks to app/api/share. Planner actions authenticate via the server session cookie; guest reads & revision-scoped responses stay public. */
 
-/** taken = another browser published this link first; the planner must pick another link. */
-export type SyncState = "off" | "syncing" | "live" | "error" | "taken";
+export type SyncState = "off" | "syncing" | "live" | "error" | "taken" | "legacy_claim";
 
 const api = (slug: string) => `/api/share/${encodeURIComponent(slug)}`;
+const LEGACY_TOKEN_KEY = "protodrop:share-token";
 
-const TOKEN_KEY = "protodrop:share-token";
-
-/** Random token for this planner browser. The server lets only the browser that first published a link change or remove it. */
-function ownerToken(): string {
-  let t = window.localStorage.getItem(TOKEN_KEY);
-  if (!t) {
-    t = crypto.randomUUID();
-    window.localStorage.setItem(TOKEN_KEY, t);
-  }
-  return t;
+export function readLegacyShareToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(LEGACY_TOKEN_KEY);
 }
 
-const remove = (slug: string) => fetch(api(slug), { method: "DELETE", headers: { "x-share-token": ownerToken() } }).catch(() => {});
+const remove = (slug: string) => fetch(api(slug), { method: "DELETE" }).catch(() => {});
+
+export async function claimLegacySlug(slug: string): Promise<"ok" | "invalid" | "error"> {
+  const legacyToken = readLegacyShareToken();
+  if (!legacyToken) return "invalid";
+  try {
+    const r = await fetch(`${api(slug)}/claim`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ legacyToken }),
+    });
+    if (r.ok) return "ok";
+    return r.status === 403 ? "invalid" : "error";
+  } catch {
+    return "error";
+  }
+}
 
 export async function fetchShare(slug: string): Promise<ShareSnapshot | null> {
   try {
@@ -35,19 +44,29 @@ export async function fetchShare(slug: string): Promise<ShareSnapshot | null> {
   }
 }
 
-export async function sendFeedback(slug: string, f: Omit<Feedback, "at">): Promise<"ok" | "not_found" | "error"> {
+export async function sendFeedback(
+  slug: string,
+  f: Omit<Feedback, "at" | "revision">,
+  revision: number,
+): Promise<"ok" | "not_found" | "stale_revision" | "error"> {
   try {
-    const r = await fetch(`${api(slug)}/feedback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(f) });
+    const r = await fetch(`${api(slug)}/feedback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...f, revision }),
+    });
     if (r.ok) return "ok";
-    return r.status === 404 ? "not_found" : "error";
+    if (r.status === 404) return "not_found";
+    if (r.status === 409) return "stale_revision";
+    return "error";
   } catch {
     return "error";
   }
 }
 
 /**
- * Copy uploaded 3D models from this browser's asset library to the server, so the client's phone can load them.
- * A model that cannot be sent leaves a stand-in shape on the client page; the rest of the proposal still works.
+ * Copy any explicitly published 3D models not already promoted server-side to the published share route.
+ * Private draft assets that are not used by the published share are never uploaded here.
  */
 async function sendModels(slug: string, ids: string[], mode: "blob" | "direct") {
   const { modelBlob } = await import("./asset-store");
@@ -57,12 +76,15 @@ async function sendModels(slug: string, ids: string[], mode: "blob" | "direct") 
     const url = `${api(slug)}/models/${id}`;
     try {
       if (mode === "blob") {
-        // on Vercel: straight to Blob storage (a function takes at most 4.5 MB), then ask the server to check it
         const { upload } = await import("@vercel/blob/client");
-        await upload(`share-models/${slug}/${id}.glb`, blob, { access: "public", handleUploadUrl: url, clientPayload: ownerToken(), contentType: "model/gltf-binary" });
-        await fetch(url, { method: "PUT", headers: { "x-share-token": ownerToken() } });
+        await upload(`share-models/${slug}/${id}.glb`, blob, {
+          access: "public",
+          handleUploadUrl: url,
+          contentType: "model/gltf-binary",
+        });
+        await fetch(url, { method: "PUT" });
       } else {
-        await fetch(url, { method: "PUT", headers: { "Content-Type": "model/gltf-binary", "x-share-token": ownerToken() }, body: blob });
+        await fetch(url, { method: "PUT", headers: { "Content-Type": "model/gltf-binary" }, body: blob });
       }
     } catch {
       /* this model stays a stand-in shape on the client page */
@@ -92,7 +114,6 @@ export function useShareSync(ev: WeddingEvent | null, items: Item[]): SyncState 
   itemsRef.current = items;
   const liveSlug = useRef<string | null>(null);
 
-  // publish / update, and clean up an old slug
   useEffect(() => {
     if (!published) {
       if (liveSlug.current) {
@@ -110,11 +131,23 @@ export function useShareSync(ev: WeddingEvent | null, items: Item[]): SyncState 
       const e = evRef.current;
       if (!e) return;
       try {
-        const r = await fetch(api(slug), { method: "PUT", headers: { "Content-Type": "application/json", "x-share-token": ownerToken() }, body: JSON.stringify({ event: e, items: itemsRef.current }) });
-        if (r.status === 403) return setState("taken");
+        const r = await fetch(api(slug), {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ event: e, items: itemsRef.current }),
+        });
+        if (r.status === 403) {
+          const b = (await r.json().catch(() => null)) as { error?: string } | null;
+          return setState(b?.error === "legacy_claim_required" ? "legacy_claim" : "taken");
+        }
         if (!r.ok) throw new Error(String(r.status));
         liveSlug.current = slug;
-        const body = (await r.json()) as { feedback?: Feedback[]; missingModels?: string[]; modelUpload?: "blob" | "direct"; stored?: ShareStorage };
+        const body = (await r.json()) as {
+          feedback?: Feedback[];
+          missingModels?: string[];
+          modelUpload?: "blob" | "direct";
+          stored?: ShareStorage;
+        };
         if (body.stored) setStorage(body.stored);
         if (body.feedback?.length) mergeFeedback(e.id, body.feedback);
         if (body.missingModels?.length) await sendModels(slug, body.missingModels, body.modelUpload ?? "direct");
@@ -126,7 +159,7 @@ export function useShareSync(ev: WeddingEvent | null, items: Item[]): SyncState 
     return () => clearTimeout(t);
   }, [published, slug, key]);
 
-  // pull responses from the client's phone
+  // Pull responses from the client's phone
   useEffect(() => {
     if (!published) return;
     const id = ev?.id;
@@ -141,7 +174,6 @@ export function useShareSync(ev: WeddingEvent | null, items: Item[]): SyncState 
   return state;
 }
 
-/* Where the server keeps client pages, so the event page only warns about restarts when they are in memory. */
 export type ShareStorage = "database" | "memory";
 let storage: ShareStorage | null = null;
 const storageSubs = new Set<() => void>();
@@ -163,7 +195,6 @@ export function useShareStorage(): ShareStorage | null {
   );
 }
 
-/* Sync state per event, reported by components/ShareSync (mounted once in the workspace layout) and read by the event page. */
 const states = new Map<string, SyncState>();
 const subs = new Set<() => void>();
 

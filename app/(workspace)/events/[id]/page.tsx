@@ -45,7 +45,7 @@ import { checkFit } from "@/lib/fit";
 import { fmtSen, itemQuote, toSen } from "@/lib/quote";
 import { LANGS, clientMessage, whatsappLink, type Lang } from "@/lib/messages";
 import { defaultSpace } from "@/lib/seed";
-import { useShareStorage, useSyncState, type SyncState } from "@/lib/share-client";
+import { claimLegacySlug, readLegacyShareToken, useShareStorage, useSyncState, type SyncState } from "@/lib/share-client";
 import { KITS, kitOf, kitSpace, type KitId } from "@/lib/venue-kit";
 import { SAMPLE_HALL, venueDeviation, venueModelOf, type VenueFit } from "@/lib/venue-model";
 import { findModel, useAssets } from "@/lib/asset-store";
@@ -97,7 +97,7 @@ export default function EventWorkspace() {
   if (!ev)
     return (
       <div className="p-10">
-        <p className="text-muted">This event doesn’t exist in this browser.</p>
+        <p className="text-muted">This event doesn’t exist in your workspace.</p>
         <Link href="/events" className="btn-ghost mt-4">
           Back to events
         </Link>
@@ -1045,14 +1045,17 @@ const SYNC_TEXT: Record<SyncState, string> = {
   off: "",
   syncing: "Saving the client page…",
   live: "Client page is up to date. Responses from the client’s phone show here within a few seconds.",
-  error: "Could not reach the app server. The page only opens in this browser until it reconnects.",
-  taken: "Another browser already published this link on the server. Change the page link above to publish from here.",
+  error: "Could not reach the app server. Your changes will sync when it reconnects.",
+  taken: "Another account already owns this proposal link. Change the page link above to publish from your account.",
+  legacy_claim: "This link was published before sign-in was enabled. Claim it with your original browser token below, or pick a new link.",
 };
 
 function SharePanel({ ev, items, update, total, sync }: { ev: WeddingEvent; items: Item[]; update: (p: Partial<WeddingEvent>) => void; total: number; sync: SyncState }) {
   const slug = ev.share.slug || slugify(ev.couple);
   const [origin, setOrigin] = useState("");
   const [qr, setQr] = useState<string | null>(null);
+  const [claimMsg, setClaimMsg] = useState<string | null>(null);
+  const [claiming, setClaiming] = useState(false);
   useEffect(() => setOrigin(window.location.origin), []);
   const url = `${origin}/e/${slug}`;
   const setShare = (p: Partial<WeddingEvent["share"]>) => update({ share: { ...ev.share, slug, ...p } });
@@ -1066,6 +1069,21 @@ function SharePanel({ ev, items, update, total, sync }: { ev: WeddingEvent; item
     if (!ev.share.published || !origin) return;
     QRCode.toDataURL(url, { margin: 1, width: 240, color: { dark: "#121110", light: "#ece6da" } }).then(setQr, () => setQr(null));
   }, [ev.share.published, url, origin]);
+
+  const claimLegacy = async () => {
+    setClaiming(true);
+    setClaimMsg(null);
+    const res = await claimLegacySlug(slug);
+    setClaiming(false);
+    if (res === "ok") {
+      setClaimMsg("Ownership verified and migrated to your account. Re-syncing…");
+      update({ updatedAt: Date.now() });
+    } else if (res === "invalid") {
+      setClaimMsg("This browser does not hold the original owner token for this legacy link. Pick a different link.");
+    } else {
+      setClaimMsg("Could not verify legacy ownership right now.");
+    }
+  };
 
   return (
     <Panel title="Share with the client" sub="A private page with the concept, the 3D layout, the items and your captured views. The couple can switch colour themes, then approve or ask for changes.">
@@ -1098,7 +1116,20 @@ function SharePanel({ ev, items, update, total, sync }: { ev: WeddingEvent; item
             <div className="min-w-0">
               <div className="font-semibold text-forest">Client page is live</div>
               <div className="mt-1 break-all font-mono text-sm">{url}</div>
-              {SYNC_TEXT[sync] && <p className={`mt-1 text-xs ${sync === "error" || sync === "taken" ? "text-red-300" : "text-muted"}`}>{SYNC_TEXT[sync]}</p>}
+              {SYNC_TEXT[sync] && (
+                <p className={`mt-1 text-xs ${sync === "error" || sync === "taken" || sync === "legacy_claim" ? "text-red-300" : "text-muted"}`}>
+                  {SYNC_TEXT[sync]}
+                </p>
+              )}
+              {sync === "legacy_claim" && readLegacyShareToken() && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button type="button" className="btn-primary py-1.5 text-xs" disabled={claiming} onClick={() => void claimLegacy()}>
+                    {claiming ? "Verifying token…" : "Claim legacy link with browser token"}
+                  </button>
+                  {claimMsg && <span className="text-xs text-muted">{claimMsg}</span>}
+                </div>
+              )}
+              {sync !== "legacy_claim" && claimMsg && <p className="mt-1 text-xs text-emerald-300">{claimMsg}</p>}
               <div className="mt-3 flex flex-wrap gap-2">
                 <a href={`/e/${slug}`} target="_blank" className="btn-ghost py-2">
                   <ExternalLink className="h-4 w-4" /> Open page
@@ -1143,6 +1174,7 @@ function SharePanel({ ev, items, update, total, sync }: { ev: WeddingEvent; item
                 <div className="min-w-0 text-sm">
                   <div className="font-semibold">
                     {f.name || "Client"} · {f.decision === "approve" ? "Approved" : "Requested changes"}
+                    {f.revision ? <span className="ml-2 font-normal text-muted">Rev {f.revision}</span> : null}
                     <span className="ml-2 font-normal text-muted">{new Date(f.at).toLocaleString("en-MY", { dateStyle: "medium", timeStyle: "short" })}</span>
                   </div>
                   {f.note && <p className="mt-0.5 text-ink/80">{f.note}</p>}

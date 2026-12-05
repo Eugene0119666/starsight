@@ -1,33 +1,58 @@
+import "server-only";
 import { NextResponse } from "next/server";
+import { noStoreHeaders, requireApiAdmin, requireApiUser } from "../auth/guards";
+import type { AuthUser } from "../auth/types";
+import { QuotaError } from "../credits/server";
+import { publicOrigin } from "../server/origin";
 import { Hi3dError } from "./core";
-import { allowed, enabled, missingStorage } from "./server";
+import { missingStorage } from "./server";
 
-/** Shared by the /api/hi3d routes: the admin-key check, and Hi3D errors turned into plain JSON answers. */
+/**
+ * Shared wrappers for `/api/hi3d/*` routes:
+ * - Authenticates via server-verified Google OAuth session (no shared browser admin key).
+ * - Separates active planner/user endpoints from admin-only OAuth/provider-balance endpoints.
+ * - Maps `Hi3dError` and `QuotaError` into clean `no-store` JSON responses.
+ */
 
-export const noStore = { "Cache-Control": "no-store" };
+export const noStore = noStoreHeaders;
+export { publicOrigin };
 
 export const fail = (status: number, error: string, message: string) => NextResponse.json({ error, message }, { status, headers: noStore });
 
-const STATUS: Record<Hi3dError["code"], number> = { not_connected: 409, auth: 401, tool: 400, over_cap: 400, network: 502, bad_reply: 502 };
+const HI3D_STATUS: Record<Hi3dError["code"], number> = {
+  not_connected: 409,
+  auth: 401,
+  tool: 400,
+  over_cap: 400,
+  network: 502,
+  bad_reply: 502,
+  ambiguous: 502,
+  in_progress: 409,
+  forbidden: 403,
+  not_found: 404,
+};
 
-export async function guarded(req: Request, run: () => Promise<Response>): Promise<Response> {
-  if (!enabled()) return fail(403, "off", "Hi3D is off on this server. Set HI3D_ADMIN_KEY (16 characters or more) and restart.");
-  if (!allowed(req)) return fail(403, "key", "Type the admin key on the Assets page to use Hi3D from this browser.");
+async function runWithErrorMapping(run: () => Promise<Response>): Promise<Response> {
   const missing = missingStorage();
-  if (missing) return fail(503, "off", `Hi3D needs ${missing} on Vercel. Add the Neon database and a public Blob store to the project.`);
+  if (missing) return fail(503, "off", `Hi3D needs ${missing} on Vercel. Connect Neon Postgres to the project.`);
   try {
     return await run();
   } catch (e) {
-    if (e instanceof Hi3dError) return fail(STATUS[e.code], e.code, e.message);
+    if (e instanceof QuotaError) return fail(e.status, e.code, e.message);
+    if (e instanceof Hi3dError) return fail(HI3D_STATUS[e.code], e.code, e.message);
     console.error("hi3d", e);
     return fail(500, "server", "Something went wrong on the server.");
   }
 }
 
-/** This app's public address, for Hi3D's sign-in to send the planner back to. APP_URL wins when set. */
-export function publicOrigin(req: Request): string {
-  if (process.env.APP_URL) return new URL(process.env.APP_URL).origin;
-  const host = req.headers.get("x-forwarded-host") ?? req.headers.get("host") ?? new URL(req.url).host;
-  const proto = req.headers.get("x-forwarded-proto")?.split(",")[0].trim() ?? new URL(req.url).protocol.replace(":", "");
-  return `${proto}://${host}`;
+export async function guardedUser(req: Request, run: (user: AuthUser) => Promise<Response>): Promise<Response> {
+  const auth = await requireApiUser(req);
+  if (!auth.ok) return auth.response;
+  return runWithErrorMapping(() => run(auth.user));
+}
+
+export async function guardedAdmin(req: Request, run: (admin: AuthUser) => Promise<Response>): Promise<Response> {
+  const auth = await requireApiAdmin(req);
+  if (!auth.ok) return auth.response;
+  return runWithErrorMapping(() => run(auth.user));
 }

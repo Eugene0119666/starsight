@@ -158,47 +158,66 @@ To demo the client link on a phone, run the app on a laptop, open the event's st
 4. Pick it as the item's 3D model (it shows under Assets as built in), open the item page and read the size test. Mark it "Needs a new model" if it fails. Or skip step 3 and add the GLB on the Assets page: it is kept in the browser, and shrinking first still makes it faster on phones.
 5. Add the proof to `docs/hi3d-proof/<name>/`: the input image, settings, task ID and credits.
 
-## Hi3D from the app
+## Authentication, Roles & Per-User Credits
 
-Before, every model meant running Hi3D in Antigravity and copying the GLB over by hand. Now the item page has **Make 3D model with Hi3D**: the item photo goes to Hi3D, the planner sees the price, confirms, and the finished model is shrunk, added to Assets and set on the item, back in review for the vendor.
+ProtoDrop uses passwordless **Continue with Google** (OpenID Connect via `openid-client` with PKCE `S256`, `state`, `nonce`, verified `email_verified === true` ID tokens, and `jose`-signed HttpOnly cookies backed by revocable Neon `pd_sessions`).
 
-**More than one picture** (from Jinyang's editor): up to four pictures, in the order front, back, left, right, which the planner can reorder or remove. Besides photos, a short video walking round the item can give the frames: **Pick frames for me** splits the video into one stretch per free place and keeps the sharpest, best-lit moment of each, preferring ones that look different from those already picked; **Add the frame on screen** takes the paused frame. The video stays in the browser; only the kept frames are sent. An optional description goes with them, and **Décor template** fills one in from the item's name, category, size and colours. All pictures are resized together to stay under Vercel's 4.5 MB request limit.
+- **Roles & status:** Every first-time verified Google user is created as `planner` (`status: active`) with a private synced workspace and a **0-credit** internal ProtoDrop generation allocation until an admin grants a demo budget.
+- **Initial admin bootstrap (server-only):** Configure `PROTODROP_BOOTSTRAP_ADMIN_EMAIL` and/or `PROTODROP_BOOTSTRAP_ADMIN_GOOGLE_SUB` on the server (never hard-coded in source, never client-assignable). When zero active admins exist in the database, the first matching verified Google sign-in becomes the initial `admin`.
+- **Enforcement:** Next.js 16 `proxy.ts` redirects unauthenticated visitors to `/login`, while Server Component layouts/pages and every API route enforce live DB sessions, active status, role (`admin` vs `planner`), and resource ownership. Suspending a user immediately revokes all active sessions; the server prevents demoting or suspending the last active admin.
+- **Guest links preserved:** `/e/[slug]` remains publicly readable without sign-in, serving only explicitly published proposal snapshots and published 3D models. Guest Approve / Request changes responses are scoped to the specific published proposal revision (`409 stale_revision` if the planner republished while the guest was viewing).
+- **Owner-scoped persistence & legacy browser migration:** Events (`pd_events`), items (`pd_items`), private assets (`pd_assets`), and Hi3D jobs (`pd_hi3d_jobs`) persist per owner in Neon Postgres so another device resumes drafts seamlessly. Existing browser `localStorage` / IndexedDB data is preserved through an explicit authenticated **Import into my account** banner; legacy published proposals keep guest read links working and require cryptographic proof of the legacy browser token (`POST /api/share/[slug]/claim` or `/api/workspace/import`) before assigning write ownership, never handing existing proposals to a different account.
+- **Private vs public storage:** Private draft assets and Hi3D generated models are NEVER written to the public Vercel Blob store (`BLOB_READ_WRITE_TOKEN`). Private media uses `PRIVATE_BLOB_READ_WRITE_TOKEN` (`access: "private"`), else Neon `pd_private_blobs`, else local `.data/private-files`, served strictly through owner-authenticated endpoints (`Cache-Control: private, no-store`). Only 3D models explicitly referenced by a published share reach public Blob / guest share routes.
+- **Required OAuth callback URLs & environment variables** (see `.env.example`, never commit real secrets):
+  - Google Cloud Console OAuth 2.0 Web Client authorized redirect URIs:
+    - Local: `http://localhost:3000/api/auth/google/callback`
+    - Deployed: `https://<your-domain>/api/auth/google/callback`
+  - Hi3D MCP OAuth redirect URI (registered dynamically by the server when an admin connects):
+    - Local: `http://localhost:3000/api/hi3d/callback`
+    - Deployed: `https://<your-domain>/api/hi3d/callback`
+  - Required server env vars: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`, `DATABASE_URL` (on Vercel), plus `PROTODROP_BOOTSTRAP_ADMIN_EMAIL` / `PROTODROP_BOOTSTRAP_ADMIN_GOOGLE_SUB`, `HI3D_SECRET`, `APP_URL`, `BLOB_READ_WRITE_TOKEN` (public share models only), and `PRIVATE_BLOB_READ_WRITE_TOKEN` (private assets/Hi3D outputs).
 
-**How it connects, without Antigravity and without an API bill.** Hi3D's MCP (`https://agent.hi3d.ai/mcp`) is a normal web endpoint with a standard sign-in: OAuth 2.1 with PKCE, open client registration and refresh tokens. So the app server is simply one more MCP client, like Antigravity. The planner presses **Connect Hi3D** on the Assets page, signs in on hi3d.ai (the app never sees the password), and the server keeps the sign-in. Models use that account's personal credits, the same credits Antigravity uses. The paid API (Hi3D API or fal.ai, about USD 2.10 a model) is not needed.
+## Hi3D from the app (Admin MCP & Internal Quotas)
 
-**What it calls** (all through `tools/call`): `upload_input` then `quote_generation` (free) for the price, `create_generation` (charged, one per quote) only after the planner confirms, `get_task` until done, `get_task_outputs` for the GLB, and `get_balance` (free) for the credits left. Settings: v3.0, quality, textured, PBR, private, the same 45-credit tier as before.
+The item page has **Make 3D model with Hi3D**: up to four pictures (front, back, left, right, or sharp frames picked from a walk-around video) plus an optional décor description go to Hi3D for a free live quote, the planner confirms the quoted price, and the finished model is shrunk into their private Assets and set on the item for vendor review.
 
-**Spending is guarded:**
+**Demo MCP vs commercial API distinction:** ProtoDrop allocations are **internal generation quotas** (no credit sales, payments, or rollover in this release). In demo mode, an admin connects their Hi3D MCP account (`https://agent.hi3d.ai/mcp`) on `/admin/hi3d` and grants demo budgets to planners on `/admin/users`. Because personal Hi3D credits are non-transferable, any public paid multi-tenant launch requires a separately authorized Hi3D commercial API or commercial agreement.
 
-- Hi3D is off until the server has `HI3D_ADMIN_KEY` (16+ characters). Every call must carry it; the planner types it once on the Assets page and the browser keeps it. A Host header is not trusted, because anyone on the same Wi-Fi can fake "localhost".
-- The server confirms only quotes it got from Hi3D itself, each once, within 30 minutes, and never above `HI3D_MAX_CREDITS` (default 60), whatever the browser sends.
-- A model already paid for is remembered in the browser, so a reload carries on following it instead of paying again.
+**Admin-only OAuth & token security:**
 
-**Where things are kept:** the sign-in in Postgres (`pd_kv`) or, without a database, in `.data/kv.json` (ignored by git, file mode 600). It is always encrypted with AES-256-GCM, using `HI3D_SECRET` or else the admin key. Finished models are shrunk inside the server (`lib/server/model-shrink.ts`, the same steps as `npm run shrink-model` and a byte-identical result: the 40.6 MB pelamin comes out at 0.47 MB in about 2 s; textures are resized first, so it peaks at about 650 MB of memory, well inside a Vercel Hobby function) and kept in Blob or `.data/files/`, so fetching one again costs nothing.
+- Only active admins can open `/admin/users` or `/admin/hi3d`, connect/disconnect Hi3D MCP, reconcile ambiguous jobs, or view the Hi3D provider account balance (`/api/admin/hi3d/status`). Planners only see their own ProtoDrop credit balance and history (`/credits`).
+- The old shared `HI3D_ADMIN_KEY` browser key and `x-hi3d-key` header have been removed completely. Hi3D OAuth `state` is bound server-side to the initiating admin and consumed once atomically before token exchange.
+- Provider tokens stay encrypted server-side (AES-256-GCM using `HI3D_SECRET`, falling back to `SESSION_SECRET`). Existing encrypted `hi3d:connection` records written with the legacy `HI3D_ADMIN_KEY` remain safely decryptable if `HI3D_ADMIN_KEY` is kept temporarily on the server during migration (never accepted for HTTP auth) and transparently re-encrypt under `HI3D_SECRET`. **When a reconnect is required:** if both `HI3D_SECRET` and the old `HI3D_ADMIN_KEY` are removed or rotated before re-encrypting, the saved ciphertext can no longer be decrypted and an admin must click **Connect Hi3D** once on `/admin/hi3d`.
 
-**Trying it on this computer:** put `HI3D_ADMIN_KEY=<openssl rand -hex 16>` in `.env.local`, run `npm run build && npm start`, open `http://localhost:3000/assets`, type the key, press Connect Hi3D and sign in. The balance check and the price are free.
+**Atomic quota enforcement & reconciliation:**
+
+- Uses Hi3D's live quote amount (`quote_generation`) rather than a fixed cost, enforces `HI3D_MAX_CREDITS` (default 60), requires explicit user confirmation (`confirmed: true`), and binds quotes, tasks, and model downloads strictly to the initiating planner.
+- Credits are reserved atomically before calling `create_generation` (single-statement locked CTE in Postgres / serialized mutex locally) with unique ledger idempotency keys, preventing overspending or double-debits on concurrent submissions or retries.
+- Accepted provider jobs settle once (`reserved -> used`). Definitive uncharged provider rejections release reserved credits back to `available` (and explicit provider refunds on failed tasks refund once). Ambiguous submissions (network drop, timeout, or reply missing `task_id`) keep credits `reserved`, prevent duplicate provider calls, and appear on `/admin/hi3d` for admin reconciliation (**Settle charged** or **Release hold** with actor and audit reason recorded).
 
 ## Deploy on Vercel
 
-Vercel's functions keep no memory or files between requests, so three things move off the server when the settings below are present (without them, a laptop keeps working as before):
+Vercel's functions keep no memory or files between requests, so durable state moves to Neon Postgres and Vercel Blob:
 
 | What | Laptop (no settings) | Vercel |
 |---|---|---|
-| Client pages and responses | Server memory | Neon Postgres (`pd_shares`, `pd_share_feedback`), tables made on first use |
-| 3D models on client links | Server memory, or `.data/files` with a database | Vercel Blob. The planner's browser uploads straight to Blob (a function takes at most 4.5 MB), then the server checks the file's hash before listing it |
-| Hi3D sign-in, quotes and finished models | `.data/` | Neon (`pd_kv`) and Blob |
+| Users, sessions, events, items, assets metadata, quotas & ledger | `.data/state.json` | Neon Postgres (`pd_users`, `pd_sessions`, `pd_events`, `pd_items`, `pd_assets`, `pd_credit_accounts`, `pd_hi3d_quotes`, `pd_hi3d_jobs`, `pd_credit_ledger`) |
+| Private asset binaries & Hi3D generated models | `.data/private-files/` | Private Vercel Blob (`PRIVATE_BLOB_READ_WRITE_TOKEN`, `access: "private"`) or Neon `pd_private_blobs` |
+| Published guest proposals & revision-scoped feedback | Server memory | Neon Postgres (`pd_shares`, `pd_share_feedback`) |
+| Explicitly published guest 3D models | Server memory / `.data/files/` | Public Vercel Blob (`BLOB_READ_WRITE_TOKEN`, `share-models/<slug>/<id>.glb` only) |
+| Encrypted Hi3D OAuth tokens & one-time OAuth states | `.data/kv.json` | Neon Postgres (`pd_kv`) |
 
 Steps:
 
-1. **Database.** Claim the trial Neon database in `.env.local` (it expires otherwise), or add Neon from the Vercel Marketplace. Either way the project needs `DATABASE_URL`.
-2. **Import the repo** at vercel.com/new. Framework: Next.js; the defaults are right.
-3. **Blob.** In the project's Storage tab, create a Blob store with **public** access and connect it; this sets `BLOB_READ_WRITE_TOKEN`. Public because a client's phone loads models straight from it; the addresses are long and random, and nothing else is stored there.
-4. **Variables:** `DATABASE_URL`, `HI3D_ADMIN_KEY` (`openssl rand -hex 16`), and optionally `HI3D_SECRET` and `HI3D_MAX_CREDITS`. Redeploy.
-5. Open `/assets` on the live address, type the key and press Connect Hi3D. Hi3D's sign-in sends you back to `/api/hi3d/callback` on the same address.
+1. **Database.** Add Neon Postgres and set `DATABASE_URL`. Tables are created/migrated idempotently on first use.
+2. **Google OAuth.** Create a Web OAuth Client in Google Cloud Console, add `https://<your-domain>/api/auth/google/callback`, and set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`, `APP_URL`, and `PROTODROP_BOOTSTRAP_ADMIN_EMAIL` (and/or `PROTODROP_BOOTSTRAP_ADMIN_GOOGLE_SUB`).
+3. **Blob stores.** Connect a **private** Blob store (`PRIVATE_BLOB_READ_WRITE_TOKEN`) for private planner assets & Hi3D outputs, and a **public** Blob store (`BLOB_READ_WRITE_TOKEN`) solely for explicitly published guest share models.
+4. **Hi3D encryption.** Set `HI3D_SECRET` (`openssl rand -hex 32`) and optionally `HI3D_MAX_CREDITS`. Redeploy.
+5. Sign in with your bootstrap admin Google account, open `/admin/hi3d` to connect Hi3D, and grant demo budgets to planners on `/admin/users`.
 
 **Cost:** RM0 on the Hobby plan, Neon's free plan and Blob's free allowance (1 GB stored, 10 GB transfer a month). The Hobby plan is for personal, non-commercial use only: a studio using the app for paid work needs Vercel Pro.
 
-**Limits on Vercel:** a request or reply can be at most 4.5 MB (photos sent to Hi3D are resized to 2048 px to fit; models go through Blob), and a function can run for at most 5 minutes (making a model ready takes seconds).
+**Limits on Vercel:** a request or reply can be at most 4.5 MB (photos sent to Hi3D are resized to 2048 px to fit; published models go through Blob), and a function can run for at most 5 minutes (shrinking a model takes seconds).
 
 ## Asset library
 
@@ -236,19 +255,17 @@ From Jinyang's scene editor (`scene-editor/`, merged with his commits). Pick **V
 
 ## Known limits
 
-- Without `DATABASE_URL`, client pages live in the app server's memory: they are cleared when the server restarts. With it they live in Neon. The Vercel Blob path has been built but not yet tried on a real Blob store.
-- Only the browser that first published a link can update or remove it. A second laptop with the same seeded event sees "Another browser already published this link" and must change the link.
-- Planner data stays in one browser. Clearing it resets to the demo data.
+- Without `DATABASE_URL`, client pages live in server memory and workspace/quota state lives in `.data/state.json`. With `DATABASE_URL`, all user/workspace/quota/share state persists in Neon Postgres across devices.
+- Live Google sign-in requires external Google Cloud OAuth credentials (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) and callback registration (`/api/auth/google/callback`).
+- The demo uses an admin-configured Hi3D MCP account with internal ProtoDrop quotas (no credit sales, payments, or rollover). A public paid multi-tenant launch requires a separately authorized Hi3D commercial API or agreement because personal Hi3D credits are non-transferable.
 - The WhatsApp link (`wa.me`) and the Bahasa Melayu and 中文 wording are not checked yet.
 - The 3D venue in step 4 is procedural and not to scale. The top view and the 3D view in step 3 are to scale.
 - The 3D view shows one unit of each placement, and does not check whether items overlap.
 - On a venue model, the fit badge checks the typed space, not the area: an item deeper than the stage is centred on it and shows as outside the space.
 - Only the pelamin has a Hi3D model, made from a simulated picture. Hi3D returns a whole set as one mesh, so its parts cannot be moved separately.
 - Tint recolours the whole model: shading comes from the model, colour from the tint.
-- The asset library is kept per browser. Another laptop starts with an empty library, and clearing site data empties it. Models sent with a client link are kept with the page: in server memory without a database (cleared on restart, 30 MB each, 300 MB in all), else in Blob or `.data/files`.
 - The village hall's sizes are estimated from the court lines in one photo, and the garden's from one photo by eye, not measured on site. The photo crops are flat: the stage and its curtains have no depth up close.
-- Hi3D from the app is built and tested up to the sign-in link and the guards, but no real model has been made from the app yet. Hi3D's reply shapes are read by field name, so a renamed field shows "came back in a shape the app does not know" instead of failing silently.
-- One Hi3D account per app copy: whoever connects pays for every model made from it.
+- Hi3D from the app is built and tested with mocked provider responses and guards; live generation requires an admin to connect Hi3D on `/admin/hi3d`.
 - All seed vendors, items and prices are made up.
 
 ## Evidence to record
