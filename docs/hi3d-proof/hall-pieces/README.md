@@ -1,4 +1,6 @@
-# Village hall pieces from Hi3D
+# Village hall pieces from Hi3D (not used)
+
+**Status:** a record only. On 6 Dec 2026 the two pieces below were quoted through the app's Hi3D connection (45 credits each) and then cancelled with nothing spent: the team chose to model the whole hall in code instead (PR 10, `components/venue-kit-3d.ts`). The pictures and prompts are kept in case Hi3D pieces are tried later.
 
 The Village hall look (`lib/venue-kit.ts`) draws the floor, walls, roof and trusses in code at the measured size. Hi3D makes the two pieces that carry the hall's look, and the app sizes each one to its place.
 
