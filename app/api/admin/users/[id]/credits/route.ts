@@ -6,7 +6,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 /**
  * POST /api/admin/users/[id]/credits
- * Admin-only: grant (`delta > 0`) or reduce (`delta < 0`) a user's internal ProtoDrop credit allowance.
+ * Admin-only: grant (`delta > 0`) or reduce (`delta < 0`) a user's internal Starsight credit allowance.
  * Records actor (`auth.user.id`) and mandatory `reason` in the immutable credit ledger.
  */
 export async function POST(req: Request, ctx: Ctx) {

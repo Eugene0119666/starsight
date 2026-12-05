@@ -17,7 +17,7 @@ import { SESSION_COOKIE_NAME, createSession } from "@/lib/auth/session";
 import { UserAccessError, upsertGoogleUser } from "@/lib/auth/users";
 import { getCreditSummary } from "@/lib/credits/server";
 import { beginSignIn, finishSignIn, loadConnectionState, resetHi3dRuntimeForTests, setHi3dToolCallerForTests } from "@/lib/hi3d/server";
-import { kvSet } from "@/lib/server/kv";
+import { kvSet, kvTake } from "@/lib/server/kv";
 import { resetLocalStateForTests } from "@/lib/server/local-state";
 
 function reqWithSession(url: string, cookieValue: string | null, init?: { method?: string; headers?: HeadersInit; body?: BodyInit }): NextRequest {
@@ -31,6 +31,7 @@ describe("auth, bootstrap admin, roles, suspension, and admin-only Hi3D OAuth", 
 
   beforeEach(async () => {
     await resetLocalStateForTests();
+    await kvTake("hi3d:connection");
     resetHi3dRuntimeForTests();
     delete process.env.PROTODROP_BOOTSTRAP_ADMIN_EMAIL;
     delete process.env.PROTODROP_BOOTSTRAP_ADMIN_GOOGLE_SUB;
@@ -261,7 +262,8 @@ describe("auth, bootstrap admin, roles, suspension, and admin-only Hi3D OAuth", 
     const pSess = await createSession(planner.id);
 
     // Mock Hi3D OAuth metadata + registration + token endpoints locally (no live network)
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+    let registeredClientName: string | null = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.includes("/.well-known/oauth-authorization-server")) {
         return new Response(
@@ -274,6 +276,8 @@ describe("auth, bootstrap admin, roles, suspension, and admin-only Hi3D OAuth", 
         );
       }
       if (url.includes("/oauth/register")) {
+        const parsed = JSON.parse(String(init?.body ?? "{}")) as { client_name?: string };
+        registeredClientName = parsed.client_name ?? null;
         return new Response(JSON.stringify({ client_id: "hi3d-test-client" }), { status: 200 });
       }
       if (url.includes("/oauth/token")) {
@@ -289,8 +293,9 @@ describe("auth, bootstrap admin, roles, suspension, and admin-only Hi3D OAuth", 
     expect(plannerCb.status).toBe(307);
     expect(plannerCb.headers.get("location")).toContain("admin_required");
 
-    // Admin 1 begins sign-in; Admin 2 cannot complete Admin 1's state (and state is consumed once)
+    // Admin 1 begins sign-in; new Hi3D OAuth client registers as "Starsight"; Admin 2 cannot complete Admin 1's state
     const { state: sForWrongAdmin } = await beginSignIn("http://localhost/api/hi3d/callback", admin1.id);
+    expect(registeredClientName).toBe("Starsight");
     await expect(finishSignIn("code_1", sForWrongAdmin, admin2.id)).rejects.toThrow("different admin");
     // Replaying the same state even as Admin 1 fails because it was already consumed once
     await expect(finishSignIn("code_1", sForWrongAdmin, admin1.id)).rejects.toThrow("expired or was already used");

@@ -13,7 +13,7 @@ import type { Space } from "./types";
  *
  * This file is pure (no three.js, no browser) so it can be tested. Coordinates are scene metres: x to the right,
  * y up, z towards the guests. The front of the venue (the stage end, Jinyang's "Front wall") is at −z, which is
- * ProtoDrop's back wall.
+ * Starsight's back wall.
  */
 
 export type Vec3 = [number, number, number];

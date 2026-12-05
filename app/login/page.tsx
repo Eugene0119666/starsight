@@ -1,9 +1,14 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { ShieldCheck, Sparkles, TriangleAlert } from "lucide-react";
 import { isGoogleOAuthConfigured } from "@/lib/auth/google";
 import { getServerSession } from "@/lib/auth/guards";
 import { safeNextPath } from "@/lib/server/origin";
 import { BRAND, STUDIO } from "@/lib/styles";
+
+export const metadata: Metadata = {
+  title: "Sign in",
+};
 
 const ERROR_COPY: Record<string, string> = {
   suspended: "Your account has been suspended. Contact an administrator if you believe this is a mistake.",

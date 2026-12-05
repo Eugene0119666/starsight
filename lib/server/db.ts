@@ -119,7 +119,7 @@ export function db(): Promise<NeonQueryFunction<false, false>> {
     await sql`CREATE TABLE IF NOT EXISTS pd_share_models (slug text NOT NULL, id text NOT NULL, url text NOT NULL, bytes integer NOT NULL, at bigint NOT NULL, PRIMARY KEY (slug, id))`;
     await sql`CREATE TABLE IF NOT EXISTS pd_kv (key text PRIMARY KEY, value text NOT NULL, updated_at bigint NOT NULL)`;
 
-    // Internal ProtoDrop generation quota accounts, quotes, jobs, and immutable ledger
+    // Internal Starsight generation quota accounts, quotes, jobs, and immutable ledger
     await sql`CREATE TABLE IF NOT EXISTS pd_credit_accounts (
       user_id text PRIMARY KEY REFERENCES pd_users(id) ON DELETE CASCADE,
       allowance integer NOT NULL DEFAULT 0 CHECK (allowance >= 0),

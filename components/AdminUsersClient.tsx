@@ -86,7 +86,7 @@ export function AdminUsersClient() {
               <Users className="h-7 w-7 text-forest" /> Admin · Users & Quotas
             </h1>
             <p className="mt-1 max-w-2xl text-muted">
-              Manage planner & admin access, suspend accounts (revoking active sessions immediately), and grant or reduce internal ProtoDrop generation budgets with recorded reasons.
+              Manage planner & admin access, suspend accounts (revoking active sessions immediately), and grant or reduce internal Starsight generation budgets with recorded reasons.
             </p>
           </div>
           <button type="button" className="btn-ghost py-2 text-xs" disabled={loading} onClick={() => void load()}>

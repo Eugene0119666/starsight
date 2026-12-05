@@ -13,9 +13,9 @@ import type {
 } from "../auth/types";
 
 /**
- * Internal ProtoDrop generation quota accounts, job state machine, and immutable transition ledger.
+ * Internal Starsight generation quota accounts, job state machine, and immutable transition ledger.
  *
- * ProtoDrop allocations are internal generation quotas (not purchased/transferable Hi3D credits):
+ * Starsight allocations are internal generation quotas (not purchased/transferable Hi3D credits):
  *   available = allowance - reserved - used
  *   invariants: allowance >= 0, reserved >= 0, used >= 0, available >= 0
  *
@@ -344,7 +344,7 @@ export type ReserveOutcome =
   | { outcome: "existing"; job: Hi3dJobRecord; credits: CreditSummary };
 
 /**
- * Atomically validate a quote, claim it once, reserve credits from the user's ProtoDrop quota,
+ * Atomically validate a quote, claim it once, reserve credits from the user's Starsight quota,
  * create the job row, and write the `reserve` ledger entry BEFORE submitting to Hi3D.
  *
  * Guarantees:
@@ -476,7 +476,7 @@ export async function reserveCreditsForQuote(input: {
     }
     const acct = await getCreditSummary(input.userId);
     throw new QuotaError(
-      `Not enough ProtoDrop credits available (need ${q.credits}, have ${acct.available}). Ask an admin to grant a demo budget.`,
+      `Not enough Starsight credits available (need ${q.credits}, have ${acct.available}). Ask an admin to grant a demo budget.`,
       "insufficient_credits",
       402,
     );
@@ -516,7 +516,7 @@ export async function reserveCreditsForQuote(input: {
     const available = acct.allowance - acct.reserved - acct.used;
     if (available < q.credits) {
       throw new QuotaError(
-        `Not enough ProtoDrop credits available (need ${q.credits}, have ${available}). Ask an admin to grant a demo budget.`,
+        `Not enough Starsight credits available (need ${q.credits}, have ${available}). Ask an admin to grant a demo budget.`,
         "insufficient_credits",
         402,
       );

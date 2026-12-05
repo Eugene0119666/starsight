@@ -7,7 +7,7 @@ import { startModelForUser } from "@/lib/hi3d/server";
  * POST /api/hi3d/generate
  * Body: { quoteId, confirmed: true }.
  * Verifies user confirmation, quote ownership, live price <= HI3D_MAX_CREDITS, and atomically
- * reserves ProtoDrop credits before calling Hi3D. Idempotent against concurrent submissions & retries.
+ * reserves Starsight credits before calling Hi3D. Idempotent against concurrent submissions & retries.
  */
 export async function POST(req: Request) {
   return guardedUser(req, async (user) => {

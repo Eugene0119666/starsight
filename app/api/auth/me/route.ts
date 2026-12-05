@@ -4,7 +4,7 @@ import { getCreditSummary } from "@/lib/credits/server";
 
 /**
  * GET /api/auth/me
- * Returns the authenticated active user profile and their own ProtoDrop internal credit balance.
+ * Returns the authenticated active user profile and their own Starsight internal credit balance.
  */
 export async function GET(req: Request) {
   const auth = await requireApiUser(req);

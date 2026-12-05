@@ -70,7 +70,7 @@ export function CreditsClient() {
               <Coins className="h-7 w-7 text-forest" /> Generation credits
             </h1>
             <p className="mt-1 max-w-2xl text-muted">
-              Your internal ProtoDrop 3D generation quota, active holds, and transition history.
+              Your internal Starsight 3D generation quota, active holds, and transition history.
             </p>
           </div>
           <button type="button" className="btn-ghost py-2 text-xs" disabled={loading} onClick={() => void load()}>

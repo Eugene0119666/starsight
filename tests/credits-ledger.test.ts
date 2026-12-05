@@ -23,6 +23,7 @@ import {
   setHi3dToolCallerForTests,
   startModelForUser,
 } from "@/lib/hi3d/server";
+import { BRAND } from "@/lib/styles";
 import { resetLocalStateForTests } from "@/lib/server/local-state";
 
 function reqWithCookie(url: string, cookieValue: string, init?: { method?: string; headers?: HeadersInit; body?: BodyInit }): NextRequest {
@@ -31,7 +32,7 @@ function reqWithCookie(url: string, cookieValue: string, init?: { method?: strin
   return new NextRequest(url, { method: init?.method, body: init?.body, headers });
 }
 
-describe("ProtoDrop quota ledger, concurrency, idempotency, failure release, and admin reconciliation", () => {
+describe("Starsight quota ledger, concurrency, idempotency, failure release, and admin reconciliation", () => {
   beforeEach(async () => {
     await resetLocalStateForTests();
     resetHi3dRuntimeForTests();
@@ -144,6 +145,11 @@ describe("ProtoDrop quota ledger, concurrency, idempotency, failure release, and
     const rejected = raceResults.filter((r) => r.status === "rejected");
     expect(succeeded).toHaveLength(1);
     expect(rejected).toHaveLength(1);
+    expect(BRAND).toBe("Starsight");
+    expect((rejected[0] as PromiseRejectedResult).reason).toMatchObject({
+      code: "insufficient_credits",
+      message: expect.stringContaining("Starsight credits"),
+    });
     expect(providerCalls).toBe(1);
     expect(await getCreditSummary(planner.id)).toMatchObject({ allowance: 60, reserved: 0, used: 45, available: 15 });
 

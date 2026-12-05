@@ -1,6 +1,6 @@
 import type { Focal, Layout, StyleId, VenueType, WeddingEvent } from "./types";
 
-export const BRAND = "ProtoDrop"; // product name — change here
+export const BRAND = "Starsight"; // product name — change here
 /** Demo planner business shown in the sidebar and as the default sender of client messages. */
 export const STUDIO = "Studio Bunga";
 

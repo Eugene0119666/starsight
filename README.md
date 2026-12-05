@@ -1,4 +1,4 @@
-# ProtoDrop
+# Starsight
 
 3D event space preview for small event planners and the vendors who rent or sell event items.
 
@@ -160,10 +160,10 @@ To demo the client link on a phone, run the app on a laptop, open the event's st
 
 ## Authentication, Roles & Per-User Credits
 
-ProtoDrop uses passwordless **Continue with Google** (OpenID Connect via `openid-client` with PKCE `S256`, `state`, `nonce`, verified `email_verified === true` ID tokens, and `jose`-signed HttpOnly cookies backed by revocable Neon `pd_sessions`).
+Starsight uses passwordless **Continue with Google** (OpenID Connect via `openid-client` with PKCE `S256`, `state`, `nonce`, verified `email_verified === true` ID tokens, and `jose`-signed HttpOnly cookies backed by revocable Neon `pd_sessions`).
 
-- **Roles & status:** Every first-time verified Google user is created as `planner` (`status: active`) with a private synced workspace and a **0-credit** internal ProtoDrop generation allocation until an admin grants a demo budget.
-- **Initial admin bootstrap (server-only):** Configure `PROTODROP_BOOTSTRAP_ADMIN_EMAIL` and/or `PROTODROP_BOOTSTRAP_ADMIN_GOOGLE_SUB` on the server (never hard-coded in source, never client-assignable). When zero active admins exist in the database, the first matching verified Google sign-in becomes the initial `admin`.
+- **Roles & status:** Every first-time verified Google user is created as `planner` (`status: active`) with a private synced workspace and a **0-credit** internal Starsight generation allocation until an admin grants a demo budget.
+- **Initial admin bootstrap (server-only):** Configure `PROTODROP_BOOTSTRAP_ADMIN_EMAIL` and/or `PROTODROP_BOOTSTRAP_ADMIN_GOOGLE_SUB` on the server (never hard-coded in source, never client-assignable; existing env var and `pd_*` table names are preserved for compatibility). When zero active admins exist in the database, the first matching verified Google sign-in becomes the initial `admin`.
 - **Enforcement:** Next.js 16 `proxy.ts` redirects unauthenticated visitors to `/login`, while Server Component layouts/pages and every API route enforce live DB sessions, active status, role (`admin` vs `planner`), and resource ownership. Suspending a user immediately revokes all active sessions; the server prevents demoting or suspending the last active admin.
 - **Guest links preserved:** `/e/[slug]` remains publicly readable without sign-in, serving only explicitly published proposal snapshots and published 3D models. Guest Approve / Request changes responses are scoped to the specific published proposal revision (`409 stale_revision` if the planner republished while the guest was viewing).
 - **Owner-scoped persistence & legacy browser migration:** Events (`pd_events`), items (`pd_items`), private assets (`pd_assets`), and Hi3D jobs (`pd_hi3d_jobs`) persist per owner in Neon Postgres so another device resumes drafts seamlessly. Existing browser `localStorage` / IndexedDB data is preserved through an explicit authenticated **Import into my account** banner; legacy published proposals keep guest read links working and require cryptographic proof of the legacy browser token (`POST /api/share/[slug]/claim` or `/api/workspace/import`) before assigning write ownership, never handing existing proposals to a different account.
@@ -181,11 +181,11 @@ ProtoDrop uses passwordless **Continue with Google** (OpenID Connect via `openid
 
 The item page has **Make 3D model with Hi3D**: up to four pictures (front, back, left, right, or sharp frames picked from a walk-around video) plus an optional décor description go to Hi3D for a free live quote, the planner confirms the quoted price, and the finished model is shrunk into their private Assets and set on the item for vendor review.
 
-**Demo MCP vs commercial API distinction:** ProtoDrop allocations are **internal generation quotas** (no credit sales, payments, or rollover in this release). In demo mode, an admin connects their Hi3D MCP account (`https://agent.hi3d.ai/mcp`) on `/admin/hi3d` and grants demo budgets to planners on `/admin/users`. Because personal Hi3D credits are non-transferable, any public paid multi-tenant launch requires a separately authorized Hi3D commercial API or commercial agreement.
+**Demo MCP vs commercial API distinction:** Starsight allocations are **internal generation quotas** (no credit sales, payments, or rollover in this release). In demo mode, an admin connects their Hi3D MCP account (`https://agent.hi3d.ai/mcp`) on `/admin/hi3d` and grants demo budgets to planners on `/admin/users`. Because personal Hi3D credits are non-transferable, any public paid multi-tenant launch requires a separately authorized Hi3D commercial API or commercial agreement.
 
 **Admin-only OAuth & token security:**
 
-- Only active admins can open `/admin/users` or `/admin/hi3d`, connect/disconnect Hi3D MCP, reconcile ambiguous jobs, or view the Hi3D provider account balance (`/api/admin/hi3d/status`). Planners only see their own ProtoDrop credit balance and history (`/credits`).
+- Only active admins can open `/admin/users` or `/admin/hi3d`, connect/disconnect Hi3D MCP, reconcile ambiguous jobs, or view the Hi3D provider account balance (`/api/admin/hi3d/status`). Planners only see their own Starsight credit balance and history (`/credits`).
 - The old shared `HI3D_ADMIN_KEY` browser key and `x-hi3d-key` header have been removed completely. Hi3D OAuth `state` is bound server-side to the initiating admin and consumed once atomically before token exchange.
 - Provider tokens stay encrypted server-side (AES-256-GCM using `HI3D_SECRET`, falling back to `SESSION_SECRET`). Existing encrypted `hi3d:connection` records written with the legacy `HI3D_ADMIN_KEY` remain safely decryptable if `HI3D_ADMIN_KEY` is kept temporarily on the server during migration (never accepted for HTTP auth) and transparently re-encrypt under `HI3D_SECRET`. **When a reconnect is required:** if both `HI3D_SECRET` and the old `HI3D_ADMIN_KEY` are removed or rotated before re-encrypting, the saved ciphertext can no longer be decrypted and an admin must click **Connect Hi3D** once on `/admin/hi3d`.
 
@@ -257,7 +257,7 @@ From Jinyang's scene editor (`scene-editor/`, merged with his commits). Pick **V
 
 - Without `DATABASE_URL`, client pages live in server memory and workspace/quota state lives in `.data/state.json`. With `DATABASE_URL`, all user/workspace/quota/share state persists in Neon Postgres across devices.
 - Live Google sign-in requires external Google Cloud OAuth credentials (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) and callback registration (`/api/auth/google/callback`).
-- The demo uses an admin-configured Hi3D MCP account with internal ProtoDrop quotas (no credit sales, payments, or rollover). A public paid multi-tenant launch requires a separately authorized Hi3D commercial API or agreement because personal Hi3D credits are non-transferable.
+- The demo uses an admin-configured Hi3D MCP account with internal Starsight quotas (no credit sales, payments, or rollover). A public paid multi-tenant launch requires a separately authorized Hi3D commercial API or agreement because personal Hi3D credits are non-transferable.
 - The WhatsApp link (`wa.me`) and the Bahasa Melayu and 中文 wording are not checked yet.
 - The 3D venue in step 4 is procedural and not to scale. The top view and the 3D view in step 3 are to scale.
 - The 3D view shows one unit of each placement, and does not check whether items overlap.

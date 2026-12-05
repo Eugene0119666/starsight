@@ -45,10 +45,10 @@ import {
 
 /**
  * Server-side Hi3D MCP integration with admin-only OAuth management, encrypted server-side tokens,
- * owner-bound quotes/tasks/models, private model output storage, and atomic ProtoDrop quota enforcement.
+ * owner-bound quotes/tasks/models, private model output storage, and atomic Starsight quota enforcement.
  *
  * Demo vs commercial distinction:
- * - In demo mode, an admin connects their Hi3D MCP account; ProtoDrop tracks internal per-user quotas.
+ * - In demo mode, an admin connects their Hi3D MCP account; Starsight tracks internal per-user quotas.
  * - Any public paid multi-tenant launch requires a separately authorized Hi3D API / commercial agreement
  *   because personal Hi3D credits are non-transferable.
  *
@@ -245,7 +245,7 @@ export async function beginSignIn(redirectUri: string, adminUserId: string): Pro
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        client_name: "ProtoDrop",
+        client_name: "Starsight",
         redirect_uris: [redirectUri],
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
@@ -470,7 +470,7 @@ async function openSession(token: string) {
   const id = nextId++;
   const r = await post(
     token,
-    { jsonrpc: "2.0", id, method: "initialize", params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "ProtoDrop", version: "1.0" } } },
+    { jsonrpc: "2.0", id, method: "initialize", params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "Starsight", version: "1.0" } } },
     null,
   );
   const reply = readRpcReply(r.headers.get("content-type") ?? "", await r.text(), id);
@@ -506,7 +506,7 @@ export async function callTool(name: string, args: Record<string, unknown> = {})
 
 /**
  * Upload reference photos and get Hi3D's live free quote, bound strictly to `userId`.
- * NEVER returns Hi3D's provider account balance; returns the user's own ProtoDrop quota summary instead.
+ * NEVER returns Hi3D's provider account balance; returns the user's own Starsight quota summary instead.
  */
 export async function quoteModelForUser(
   userId: string,
@@ -550,7 +550,7 @@ export interface StartedGeneration {
 }
 
 /**
- * Reserve ProtoDrop credits atomically BEFORE submitting to Hi3D, then settle once on accepted task,
+ * Reserve Starsight credits atomically BEFORE submitting to Hi3D, then settle once on accepted task,
  * release on definitive uncharged refusal, or hold reserved for admin reconciliation on ambiguous failure.
  * Concurrent submissions or retries with the same `quoteId` never call Hi3D twice or double-debit.
  */
