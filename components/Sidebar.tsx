@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarHeart, CircleHelp, FolderOpen, LayoutGrid, Sparkles, Wallet } from "lucide-react";
+import { CalendarHeart, CircleHelp, FolderOpen, LayoutGrid, Sparkles, Wallet, CreditCard } from "lucide-react";
 import { BRAND, STUDIO } from "@/lib/styles";
 
 const nav = [
@@ -10,6 +10,7 @@ const nav = [
   { href: "/events", label: "Events", icon: CalendarHeart, match: (p: string) => p.startsWith("/events") },
   { href: "/assets", label: "Assets", icon: FolderOpen, match: (p: string) => p.startsWith("/assets") },
   { href: "/customers", label: "Customers", icon: Wallet, match: (p: string) => p.startsWith("/customers") },
+  { href: "/billing", label: "Plans & credits", icon: CreditCard, match: (p: string) => p.startsWith("/billing") },
 ];
 
 export function Logo() {
