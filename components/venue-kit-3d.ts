@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeVertices } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { loadModel } from "@/lib/glb";
 import { courtLines, gardenLayout, kitParts, roofRiseCm, type GardenKit, type HallKit, type KitPart, type VenueKit } from "@/lib/venue-kit";
 import type { Space } from "@/lib/types";
@@ -718,193 +719,317 @@ function buildGarden(kit: GardenKit, space: Space, k: Kit3D): Omit<BuiltKit, "di
   const layout = gardenLayout(kit, space);
   const rx = layout.oval.rxCm / 100;
   const rz = layout.oval.rzCm / 100;
-  const reach = Math.max(rx, rz) + (kit.bedCm + 900) / 100;
+  const reach = Math.max(rx, rz) + (kit.bedCm + 1700) / 100;
+  const rnd = lcg(11);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const s = new THREE.Vector3();
+  const p = new THREE.Vector3();
+  const tmp = new THREE.Color();
+  const yAxis = new THREE.Vector3(0, 1, 0);
+  /** Layout (cm, z towards the back) to three.js (m, z towards the guests). */
+  const X = (cm: number) => cm / 100;
+  const Z = (cm: number) => -cm / 100;
 
-  /* sky: a gradient dome with a few clouds */
+  /* sky: a gradient dome with big cumulus clouds, white on top and grey underneath */
   const skyGeo = keep(new THREE.SphereGeometry(160, 32, 16));
   const top = new THREE.Color(c.skyTop);
   const horizon = new THREE.Color(c.skyHorizon);
   const pos = skyGeo.getAttribute("position");
   const cols: number[] = [];
-  const tmp = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
-    const t = Math.max(0, Math.min(1, pos.getY(i) / 90));
-    tmp.copy(horizon).lerp(top, Math.pow(t, 0.6));
+    const t = Math.max(0, Math.min(1, pos.getY(i) / 70));
+    tmp.copy(horizon).lerp(top, Math.pow(t, 0.45));
     cols.push(tmp.r, tmp.g, tmp.b);
   }
   skyGeo.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
-  const sky = new THREE.Mesh(skyGeo, keep(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false })));
-  sky.renderOrder = -1;
+  const sky = new THREE.Mesh(skyGeo, keep(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false, fog: false })));
+  sky.renderOrder = -2;
   group.add(sky);
-  const rnd = lcg(11);
-  const puffs = 7 * 6;
-  const cloud = new THREE.InstancedMesh(keep(new THREE.SphereGeometry(1, 14, 10)), keep(new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.92, depthWrite: false })), puffs);
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const s = new THREE.Vector3();
-  const p = new THREE.Vector3();
-  for (let i = 0; i < 7; i++) {
-    const a = (i / 7) * Math.PI * 2 + rnd() * 0.5;
-    const cx = Math.cos(a) * 110;
-    const cz = Math.sin(a) * 110;
-    const cy = 30 + rnd() * 25;
-    for (let j = 0; j < 6; j++) {
-      const r = 5 + rnd() * 6;
-      m.compose(p.set(cx + (j - 2.5) * 6 + rnd() * 3, cy + rnd() * 3, cz + rnd() * 5), q, s.set(r * 1.6, r * 0.7, r));
-      cloud.setMatrixAt(i * 6 + j, m);
+  const CLOUDS = 11;
+  const PUFFS = 14;
+  const cloudMat = keep(new THREE.MeshBasicMaterial({ color: "#ffffff", depthWrite: false, fog: false }));
+  const cloud = new THREE.InstancedMesh(keep(new THREE.IcosahedronGeometry(1, 2)), cloudMat, CLOUDS * PUFFS);
+  cloud.renderOrder = -1;
+  for (let i = 0; i < CLOUDS; i++) {
+    // most clouds over the back half, where the camera usually looks
+    const a = -Math.PI * 0.05 - (i / CLOUDS) * Math.PI * 1.1 + (rnd() - 0.5) * 0.3;
+    const dist = 105 + rnd() * 20;
+    const cx = Math.cos(a) * dist;
+    const cz = Math.sin(a) * dist;
+    const cy = 24 + rnd() * 26;
+    const size = 6 + rnd() * 6;
+    for (let j = 0; j < PUFFS; j++) {
+      const t = j / (PUFFS - 1);
+      const r = size * (0.45 + Math.sin(t * Math.PI) * 0.65) * (0.7 + rnd() * 0.5);
+      const ox = (t - 0.5) * size * 4.2;
+      const oy = Math.sin(t * Math.PI) * size * 0.55 + rnd() * size * 0.5;
+      // along the cloud's length, sideways to the camera
+      m.compose(p.set(cx - Math.sin(a) * ox, cy + oy, cz + Math.cos(a) * ox), q.identity(), s.set(r * 1.3, r * 0.85, r));
+      cloud.setMatrixAt(i * PUFFS + j, m);
+      cloud.setColorAt(i * PUFFS + j, tmp.set(oy < size * 0.35 ? "#dfe5ec" : "#ffffff"));
     }
   }
   group.add(cloud);
 
-  /* ground, then the lawn with mowing stripes */
-  const ground = new THREE.Mesh(keep(new THREE.CircleGeometry(reach + 40, 64)), std(c.ground, 1));
+  /* ground beyond the beds, then the lawn */
+  const groundTex = keep(grassTexture(c.ground, 0.06));
+  groundTex.repeat.set(reach / 1.5, reach / 1.5);
+  const ground = new THREE.Mesh(keep(new THREE.CircleGeometry(reach + 40, 64)), keep(new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1 })));
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -0.01;
   ground.receiveShadow = true;
   group.add(ground);
-  const stripes = keep(stripeTexture(c.lawn, c.lawnStripe));
-  stripes.repeat.set((2 * rx) / 3, 1);
-  const lawn = new THREE.Mesh(keep(new THREE.CircleGeometry(1, 96)), keep(new THREE.MeshStandardMaterial({ map: stripes, roughness: 1 })));
+  const lawnTex = keep(grassTexture(c.lawn, 0.035));
+  lawnTex.repeat.set(rx, rz);
+  const lawn = new THREE.Mesh(keep(new THREE.CircleGeometry(1, 128)), keep(new THREE.MeshStandardMaterial({ map: lawnTex, roughness: 0.95 })));
   lawn.rotation.x = -Math.PI / 2;
   lawn.scale.set(rx, rz, 1);
   lawn.receiveShadow = true;
   group.add(lawn);
 
-  /* the flower bed: a band of dark soil round the lawn */
-  const segs = 160;
-  const bedPts: number[] = [];
-  const outer = (kit.bedCm + 25) / 100;
-  for (let i = 0; i <= segs; i++) {
-    const a = (i / segs) * Math.PI * 2;
-    const ex = rx * Math.cos(a);
-    const ez = rz * Math.sin(a);
-    const nx = Math.cos(a) / rx;
-    const nz = Math.sin(a) / rz;
-    const nn = Math.hypot(nx, nz);
-    bedPts.push(ex, 0.004, -ez, ex + (nx / nn) * outer, 0.004, -(ez + (nz / nn) * outer));
-  }
-  const bedIdx: number[] = [];
-  for (let i = 0; i < segs; i++) {
-    const a0 = i * 2;
-    bedIdx.push(a0, a0 + 2, a0 + 1, a0 + 1, a0 + 2, a0 + 3);
-  }
-  const bedGeo = keep(new THREE.BufferGeometry());
-  bedGeo.setAttribute("position", new THREE.Float32BufferAttribute(bedPts, 3));
-  bedGeo.setIndex(bedIdx);
-  bedGeo.computeVertexNormals();
-  if (bedGeo.getAttribute("normal").getY(0) < 0) bedGeo.index!.array.reverse();
-  bedGeo.computeVertexNormals();
-  const soil = new THREE.Mesh(bedGeo, std("#4a3526", 1));
+  /* soil under the beds, and the ground the path's joints show */
+  const strip = (inner: [number, number][], outer: [number, number][], y: number) => {
+    const pts: number[] = [];
+    const idx: number[] = [];
+    inner.forEach(([x, z], i) => pts.push(X(x), y, Z(z), X(outer[i][0]), y, Z(outer[i][1])));
+    for (let i = 0; i < inner.length - 1; i++) {
+      const a0 = i * 2;
+      idx.push(a0, a0 + 1, a0 + 2, a0 + 1, a0 + 3, a0 + 2);
+    }
+    const geo = keep(new THREE.BufferGeometry());
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    if (geo.getAttribute("normal").getY(0) < 0) {
+      geo.setIndex(idx.map((_, i) => idx[i - (i % 3) + 2 - (i % 3)]));
+      geo.computeVertexNormals();
+    }
+    return geo;
+  };
+  const soil = new THREE.Mesh(strip(layout.bed.inner, layout.bed.outer, 0.004), std(c.soil, 1));
   soil.receiveShadow = true;
-  group.add(soil);
+  const joints = new THREE.Mesh(strip(layout.path.inner, layout.path.outer, 0.008), std(c.joint, 1));
+  joints.receiveShadow = true;
+  group.add(soil, joints);
 
-  /* paving stones */
-  const stoneMesh = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1, 1, 1)), std("#ffffff", 0.95), layout.stones.length);
-  const stoneCol = new THREE.Color(c.stone);
+  /* flagstones */
+  const stoneTex = keep(speckleTexture());
+  const stoneMesh = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1, 1, 1)), keep(new THREE.MeshStandardMaterial({ map: stoneTex, roughness: 0.92 })), layout.stones.length);
   layout.stones.forEach((st, i) => {
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), (-st.rotationDeg * Math.PI) / 180);
-    m.compose(p.set(st.xCm / 100, 0.02, -st.zCm / 100), q, s.set(st.wCm / 100, 0.04, st.dCm / 100));
+    e.set((rnd() - 0.5) * 0.012, (st.rotationDeg * Math.PI) / 180, (rnd() - 0.5) * 0.012);
+    m.compose(p.set(X(st.xCm), 0.03, Z(st.zCm)), q.setFromEuler(e), s.set(st.wCm / 100, 0.05, st.dCm / 100));
     stoneMesh.setMatrixAt(i, m);
-    stoneMesh.setColorAt(i, tmp.copy(stoneCol).offsetHSL(0, 0, (rnd() - 0.5) * 0.08));
+    stoneMesh.setColorAt(i, tmp.set(c.stone[Math.floor(rnd() * c.stone.length)]).offsetHSL(0, 0, (rnd() - 0.5) * 0.05));
   });
   stoneMesh.receiveShadow = true;
   group.add(stoneMesh);
 
-  /* plants, one instanced mesh per shape so a full garden is a handful of draw calls */
-  const flowers = layout.plants.filter((pl) => pl.kind === "flower");
-  const shrubs = layout.plants.filter((pl) => pl.kind === "shrub");
-  const trees = layout.plants.filter((pl) => pl.kind === "tree");
-  const blob = keep(new THREE.IcosahedronGeometry(0.5, 2));
-  const mound = keep(new THREE.IcosahedronGeometry(0.5, 1));
-  const petal = keep(new THREE.IcosahedronGeometry(0.5, 0));
-  const leafMat = std("#ffffff", 0.95);
-  const bloomMat = std("#ffffff", 0.7);
-  const yAxis = new THREE.Vector3(0, 1, 0);
-  const isLeaf = (col: string) => c.leaf.includes(col);
+  /* plants: one instanced mesh per shape, so the whole garden is a handful of draw calls */
+  const lump = keep(lumpyGeometry(new THREE.IcosahedronGeometry(0.5, 2), 0.075, 3.1, 7));
+  const truss = keep(lumpyGeometry(new THREE.DodecahedronGeometry(0.5, 0), 0.05, 6, 3));
+  const spikeGeo = keep(lumpyGeometry(new THREE.CylinderGeometry(0.12, 0.5, 1, 8, 8).translate(0, 0.5, 0), 0.07, 9, 5));
+  const coneGeo = keep(lumpyGeometry(new THREE.ConeGeometry(0.5, 1, 12, 10).translate(0, 0.5, 0), 0.06, 4.5, 9));
+  const hedgeGeo = keep(lumpyGeometry(new THREE.BoxGeometry(1, 1, 1, 8, 6, 6).translate(0, 0.5, 0), 0.025, 7, 13));
+  const leafMat = keep(new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.92, vertexColors: true }));
+  const bloomMat = keep(new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.62, vertexColors: true }));
+  const by = (kind: string) => layout.plants.filter((pl) => pl.kind === kind);
+  const flowers = by("flower");
+  const spikes = by("spike");
+  const foliage = by("foliage");
+  const shrubs = by("shrub");
+  const hedges = by("hedge");
+  const trees = by("tree");
+  const conifers = by("conifer");
+  const maples = by("maple");
 
-  // blooms are small dots on a green mound, as a bed of flowers looks from a few metres away
-  const PER_CLUMP = 5;
-  const PER_SHRUB = 16;
-  const flowering = shrubs.filter((sh) => !isLeaf(sh.colour));
-  const bloom = new THREE.InstancedMesh(petal, bloomMat, flowers.length * PER_CLUMP + flowering.length * PER_SHRUB);
-  let b = 0;
-  /** Scatter dots over the top of an ellipsoid at (x, cy, z) with half-sizes rx, ry. */
-  const dots = (x: number, cy: number, z: number, rx: number, ry: number, n: number, size: number, colour: string, spread: number) => {
+  /** Instanced mesh that grows as instances are added; trimmed to what was used when done. */
+  const batch = (geo: THREE.BufferGeometry, mat: THREE.Material, max: number, shadow: boolean) => {
+    const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, max));
+    let n = 0;
+    mesh.castShadow = shadow;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+    return {
+      add: (x: number, y: number, z: number, sx: number, sy: number, sz: number, turn: number, colour: THREE.Color) => {
+        if (n >= max) return;
+        m.compose(p.set(x, y, z), q.setFromAxisAngle(yAxis, turn), s.set(sx, sy, sz));
+        mesh.setMatrixAt(n, m);
+        mesh.setColorAt(n++, colour);
+      },
+      done: () => {
+        mesh.count = n;
+      },
+    };
+  };
+  const bloomCount = (w: number, h: number) => Math.round(Math.min(56, Math.max(10, w * h * 52 + w * 18)));
+  const mounds = batch(lump, leafMat, flowers.length + foliage.length + spikes.length + shrubs.length * 4 + trees.length * 7 + maples.length * 16, true);
+  const blooms = batch(truss, bloomMat, flowers.reduce((n, f) => n + bloomCount(f.wCm / 100, f.hCm / 100), 0) + shrubs.length * 80, false);
+  const spikeMesh = batch(spikeGeo, bloomMat, spikes.length * 6, false);
+  const cones = batch(coneGeo, leafMat, conifers.length * 3, true);
+  const hedgeMesh = batch(hedgeGeo, leafMat, hedges.length, true);
+  const trunks = batch(keep(new THREE.CylinderGeometry(0.5, 0.7, 1, 7).translate(0, 0.5, 0)), std(c.trunk, 1), trees.length + conifers.length + maples.length * 3, true);
+
+  /** Blooms over the top of a mound centred at (x, cy, z) with half-sizes hx, hy, hz. */
+  const cover = (x: number, cy: number, z: number, hx: number, hy: number, hz: number, n: number, size: number, colour: string) => {
     for (let j = 0; j < n; j++) {
-      const a = rnd() * Math.PI * 2;
-      const r = Math.sqrt(rnd()) * spread;
-      const y = cy + ry * Math.sqrt(Math.max(0, 1 - r * r)) * 0.96;
-      const ds = size * (0.8 + rnd() * 0.4);
-      q.setFromAxisAngle(yAxis, rnd() * Math.PI);
-      m.compose(p.set(x + Math.cos(a) * r * rx, y, z + Math.sin(a) * r * rx), q, s.set(ds, ds * 0.8, ds));
-      bloom.setMatrixAt(b, m);
-      bloom.setColorAt(b++, tmp.set(colour).offsetHSL(0, -0.04, (rnd() - 0.5) * 0.1));
+      // even spread over the upper part of the mound (golden-angle spiral), jittered
+      const t = (j + 0.5) / n;
+      const yN = 1 - t * 1.15;
+      const r = Math.sqrt(Math.max(0, 1 - yN * yN));
+      const a = j * 2.39996 + rnd() * 0.6;
+      const k = 0.94 + rnd() * 0.06;
+      const ds = size * (0.75 + rnd() * 0.5);
+      tmp.set(colour).offsetHSL((rnd() - 0.5) * 0.02, -0.03 + rnd() * 0.06, (rnd() - 0.5) * 0.12);
+      blooms.add(x + Math.cos(a) * r * hx * k, cy + yN * hy * k, z + Math.sin(a) * r * hz * k, ds, ds * 0.8, ds, rnd() * Math.PI, tmp);
     }
   };
 
-  const base = new THREE.InstancedMesh(mound, leafMat, flowers.length);
-  flowers.forEach((f, i) => {
+  for (const f of flowers) {
     const w = f.wCm / 100;
     const h = f.hCm / 100;
-    const x = f.xCm / 100;
-    const z = -f.zCm / 100;
-    const rx = w * 0.55;
-    const ry = h * 0.4;
-    const cy = h * 0.3;
-    q.setFromAxisAngle(yAxis, rnd() * Math.PI);
-    m.compose(p.set(x, cy, z), q, s.set(rx * 2, ry * 2, rx * 2 * (0.85 + rnd() * 0.3)));
-    base.setMatrixAt(i, m);
-    base.setColorAt(i, tmp.set(c.leaf[i % c.leaf.length]));
-    dots(x, cy, z, rx, ry, PER_CLUMP, w * 0.3, f.colour, 0.7);
-  });
-  base.receiveShadow = true;
-  group.add(base);
-
-  // shrubs: two overlapping mounds of leaves; some covered in flowers like the azaleas in the photo
-  const shrubMesh = new THREE.InstancedMesh(blob, leafMat, shrubs.length * 2);
-  shrubs.forEach((sh, i) => {
+    const d = f.dCm / 100;
+    const x = X(f.xCm);
+    const z = Z(f.zCm);
+    const cy = h * 0.42;
+    // the mound under the blooms: the bloom colour in shade, so gaps between blooms read as shadow, not holes
+    tmp.set(f.colour).multiplyScalar(0.58).lerp(new THREE.Color(f.leaf), 0.18);
+    mounds.add(x, cy, z, w, h * 0.92, d, (f.rotationDeg * Math.PI) / 180, tmp);
+    cover(x, cy, z, w / 2, h * 0.46, d / 2, bloomCount(w, h), Math.max(0.11, Math.min(0.3, w * 0.27)), f.colour);
+  }
+  for (const f of foliage) {
+    const w = f.wCm / 100;
+    const h = f.hCm / 100;
+    mounds.add(X(f.xCm), h * 0.4, Z(f.zCm), w, h * 0.9, f.dCm / 100, (f.rotationDeg * Math.PI) / 180, tmp.set(f.colour));
+  }
+  for (const f of spikes) {
+    const w = f.wCm / 100;
+    const h = f.hCm / 100;
+    const x = X(f.xCm);
+    const z = Z(f.zCm);
+    mounds.add(x, h * 0.12, z, w, h * 0.3, w, rnd() * Math.PI, tmp.set(f.leaf));
+    const n = 4 + Math.floor(rnd() * 3);
+    for (let j = 0; j < n; j++) {
+      const a = rnd() * Math.PI * 2;
+      const r = rnd() * w * 0.32;
+      const sh = h * (0.6 + rnd() * 0.4);
+      tmp.set(f.colour).offsetHSL((rnd() - 0.5) * 0.03, 0, (rnd() - 0.5) * 0.1);
+      spikeMesh.add(x + Math.cos(a) * r, h * 0.18, z + Math.sin(a) * r, 0.17 + rnd() * 0.06, sh * 0.82, 0.17 + rnd() * 0.06, rnd() * Math.PI, tmp);
+    }
+  }
+  for (const sh of shrubs) {
     const w = sh.wCm / 100;
     const h = sh.hCm / 100;
-    const x = sh.xCm / 100;
-    const z = -sh.zCm / 100;
-    const leaf = isLeaf(sh.colour) ? sh.colour : c.leaf[i % c.leaf.length];
-    for (let j = 0; j < 2; j++) {
-      const k = j === 0 ? 1 : 0.7;
-      const ox = j === 0 ? 0 : (rnd() - 0.5) * w * 0.7;
-      q.setFromAxisAngle(yAxis, rnd() * Math.PI);
-      m.compose(p.set(x + ox, h * 0.46 * k, z + (j === 0 ? 0 : (rnd() - 0.5) * w * 0.4)), q, s.set(w * k, h * k, w * k * (0.85 + rnd() * 0.3)));
-      shrubMesh.setMatrixAt(i * 2 + j, m);
-      shrubMesh.setColorAt(i * 2 + j, tmp.set(leaf).offsetHSL(0, 0, j * 0.03));
+    const x = X(sh.xCm);
+    const z = Z(sh.zCm);
+    const flowering = sh.colour !== sh.leaf;
+    tmp.set(sh.leaf);
+    if (flowering) tmp.set(sh.colour).multiplyScalar(0.55).lerp(new THREE.Color(sh.leaf), 0.25);
+    const base = tmp.clone();
+    // a broad dome of three or four overlapping mounds
+    const parts = 3 + Math.floor(rnd() * 2);
+    for (let j = 0; j < parts; j++) {
+      const main = j === 0;
+      const k = main ? 1 : 0.6 + rnd() * 0.15;
+      const a = rnd() * Math.PI * 2;
+      const off = main ? 0 : w * 0.3;
+      mounds.add(x + Math.cos(a) * off, h * 0.48 * k, z + Math.sin(a) * off * 0.6, w * k, h * k, w * k * 0.9, rnd() * Math.PI, base.clone().offsetHSL(0, 0, (rnd() - 0.5) * 0.04));
     }
-    if (!isLeaf(sh.colour)) dots(x, h * 0.46, z, w / 2, h / 2, PER_SHRUB, Math.min(0.2, w * 0.13), sh.colour, 0.92);
-  });
-  shrubMesh.castShadow = true;
-  bloom.count = b;
-  group.add(shrubMesh, bloom);
-
-  const trunk = new THREE.InstancedMesh(keep(new THREE.CylinderGeometry(0.5, 0.65, 1, 8)), std(c.trunk, 1), trees.length);
-  const crown = new THREE.InstancedMesh(blob, leafMat, trees.length * 3);
-  trees.forEach((t, i) => {
+    if (flowering) cover(x, h * 0.48, z, w * 0.52, h * 0.5, w * 0.47, Math.round(Math.min(80, 34 + w * 22)), Math.min(0.34, w * 0.14), sh.colour);
+  }
+  for (const hd of hedges) {
+    tmp.set(hd.colour).offsetHSL(0, 0, (rnd() - 0.5) * 0.03);
+    hedgeMesh.add(X(hd.xCm), 0, Z(hd.zCm), hd.wCm / 100, hd.hCm / 100, hd.dCm / 100, (hd.rotationDeg * Math.PI) / 180, tmp);
+  }
+  for (const t of trees) {
     const h = t.hCm / 100;
     const w = t.wCm / 100;
-    const th = h * 0.45;
-    const tx = t.xCm / 100;
-    const tz = -t.zCm / 100;
-    m.compose(p.set(tx, th / 2, tz), q.identity(), s.set(0.32, th, 0.32));
-    trunk.setMatrixAt(i, m);
-    for (let j = 0; j < 3; j++) {
-      const ox = (j - 1) * w * 0.28;
-      const oy = th + (h - th) * (0.42 + (j === 1 ? 0.18 : 0));
-      const size = w * (j === 1 ? 0.85 : 0.65);
-      m.compose(p.set(tx + ox, oy, tz + (rnd() - 0.5) * w * 0.3), q.identity(), s.set(size, (h - th) * (j === 1 ? 0.9 : 0.7), size));
-      crown.setMatrixAt(i * 3 + j, m);
-      crown.setColorAt(i * 3 + j, tmp.set(t.colour).offsetHSL(0, 0, (j - 1) * 0.03));
+    const x = X(t.xCm);
+    const z = Z(t.zCm);
+    const th = h * 0.42;
+    trunks.add(x, 0, z, Math.max(0.22, h * 0.035), th + 0.4, Math.max(0.22, h * 0.035), 0, tmp.set("#ffffff"));
+    // an irregular crown: one big mass and smaller ones round and above it
+    const crownH = h - th;
+    const n = 6 + Math.floor(rnd() * 2);
+    for (let j = 0; j < n; j++) {
+      const main = j === 0;
+      const a = rnd() * Math.PI * 2;
+      const r = main ? 0 : w * (0.22 + rnd() * 0.16);
+      const size = main ? w * 0.8 : w * (0.42 + rnd() * 0.16);
+      const y = th + crownH * (main ? 0.48 : 0.3 + rnd() * 0.5);
+      tmp.set(t.colour).offsetHSL((rnd() - 0.5) * 0.02, 0, (rnd() - 0.5) * 0.07);
+      mounds.add(x + Math.cos(a) * r, y, z + Math.sin(a) * r, size, crownH * (main ? 0.85 : 0.5), size * 0.95, rnd() * Math.PI, tmp);
     }
-  });
-  trunk.castShadow = crown.castShadow = true;
-  group.add(trunk, crown);
+  }
+  for (const t of conifers) {
+    const h = t.hCm / 100;
+    const w = t.wCm / 100;
+    const x = X(t.xCm);
+    const z = Z(t.zCm);
+    trunks.add(x, 0, z, 0.24, h * 0.2, 0.24, 0, tmp.set("#ffffff"));
+    for (let j = 0; j < 3; j++) {
+      const k = 1 - j * 0.24;
+      tmp.set(t.colour).offsetHSL(0, 0, j * 0.025 + (rnd() - 0.5) * 0.03);
+      cones.add(x, h * (0.1 + j * 0.2), z, w * k, h * (0.9 - j * 0.2), w * k, rnd() * Math.PI, tmp);
+    }
+  }
+  for (const t of maples) {
+    // a Japanese maple: two or three leaning trunks and wide, flat tiers of leaves, deep red
+    const h = t.hCm / 100;
+    const w = t.wCm / 100;
+    const x = X(t.xCm);
+    const z = Z(t.zCm);
+    for (let j = 0; j < 3; j++) trunks.add(x + (j - 1) * 0.25, 0, z + (rnd() - 0.5) * 0.3, 0.16, h * 0.55, 0.16, 0, tmp.set("#ffffff"));
+    const tiers = [
+      { y: 0.38, r: 0.5, n: 6 },
+      { y: 0.6, r: 0.42, n: 5 },
+      { y: 0.8, r: 0.3, n: 4 },
+    ];
+    for (const tier of tiers) {
+      for (let j = 0; j < tier.n; j++) {
+        const a = (j / tier.n) * Math.PI * 2 + rnd() * 0.5;
+        const r = w * tier.r * (0.55 + rnd() * 0.4);
+        const size = w * (0.34 + rnd() * 0.12);
+        tmp.set(t.colour).offsetHSL((rnd() - 0.5) * 0.03, 0, (rnd() - 0.5) * 0.08);
+        mounds.add(x + Math.cos(a) * r, h * tier.y, z + Math.sin(a) * r * 0.8, size, h * 0.2, size, rnd() * Math.PI, tmp);
+      }
+    }
+  }
+  for (const b of [mounds, blooms, spikeMesh, cones, hedgeMesh, trunks]) b.done();
 
   return { group, trusses, sides: [], eaves: Infinity };
+}
+
+/**
+ * Pushes each vertex in or out along its direction from the centre by smooth 3D noise (a few sine waves), so a
+ * shape reads as a mass of leaves or flowers, and darkens the hollows through vertex colours.
+ */
+function lumpyGeometry(geo: THREE.BufferGeometry, amount: number, freq: number, seed: number): THREE.BufferGeometry {
+  // weld the corners first, so the pushed-out surface stays closed and shades smoothly
+  const g = mergeVertices(geo.deleteAttribute("normal").deleteAttribute("uv"));
+  geo.dispose();
+  const pos = g.getAttribute("position");
+  const cols: number[] = [];
+  const v = new THREE.Vector3();
+  const centre = new THREE.Vector3();
+  g.computeBoundingBox();
+  g.boundingBox!.getCenter(centre);
+  const noise = (x: number, y: number, z: number) =>
+    (Math.sin(x * freq + seed) * Math.cos(y * freq * 1.3 + seed * 2) + Math.sin(z * freq * 0.9 - seed) * Math.cos(x * freq * 1.7 + y * freq * 0.6) + Math.sin((x + y + z) * freq * 2.1 + seed * 3) * 0.5) / 2.5;
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i);
+    const n = noise(v.x, v.y, v.z);
+    const dir = v.clone().sub(centre);
+    if (dir.lengthSq() > 1e-8) dir.normalize();
+    v.addScaledVector(dir, n * amount);
+    pos.setXYZ(i, v.x, v.y, v.z);
+    const shade = 0.78 + 0.22 * (n * 0.5 + 0.5);
+    cols.push(shade, shade, shade);
+  }
+  g.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
+  g.computeVertexNormals();
+  return g;
 }
 
 /* ═════════ textures drawn in code ═════════ */
@@ -974,18 +1099,45 @@ function plankTexture(color: string): THREE.CanvasTexture {
   return finish(cv);
 }
 
-/** Two shades of grass in bands, like a mown lawn. */
-function stripeTexture(a: string, b: string): THREE.CanvasTexture {
+/** Grass seen from standing height: an even green with fine light and dark blades and a few soft patches. */
+function grassTexture(color: string, patchiness: number): THREE.CanvasTexture {
+  const n = 256;
+  const [cv, g] = canvas(n);
+  g.fillStyle = color;
+  g.fillRect(0, 0, n, n);
+  const rnd = lcg(3);
+  const base = new THREE.Color(color);
+  for (let i = 0; i < 6; i++) {
+    const r = n * (0.25 + rnd() * 0.25);
+    const x = rnd() * n;
+    const y = rnd() * n;
+    const shade = base.clone().offsetHSL(0, 0, (rnd() - 0.5) * patchiness);
+    for (const [dx, dy] of [[0, 0], [n, 0], [-n, 0], [0, n], [0, -n]]) {
+      const grad = g.createRadialGradient(x + dx, y + dy, 0, x + dx, y + dy, r);
+      grad.addColorStop(0, `#${shade.getHexString()}`);
+      grad.addColorStop(1, `#${shade.getHexString()}00`);
+      g.fillStyle = grad;
+      g.fillRect(x + dx - r, y + dy - r, r * 2, r * 2);
+    }
+  }
+  for (let i = 0; i < 7000; i++) {
+    g.fillStyle = `rgba(${rnd() < 0.5 ? "18,50,8" : "170,215,100"},${0.05 + rnd() * 0.07})`;
+    g.fillRect(rnd() * n, rnd() * n, 1, 1 + rnd() * 2);
+  }
+  return finish(cv);
+}
+
+/** Fine grain and a few darker flecks for stone; the stone colour comes from each instance. */
+function speckleTexture(): THREE.CanvasTexture {
   const n = 128;
   const [cv, g] = canvas(n);
-  g.fillStyle = a;
-  g.fillRect(0, 0, n / 2, n);
-  g.fillStyle = b;
-  g.fillRect(n / 2, 0, n / 2, n);
-  const rnd = lcg(3);
-  for (let i = 0; i < 900; i++) {
-    g.fillStyle = `rgba(${rnd() < 0.5 ? "20,60,10" : "150,200,90"},0.12)`;
-    g.fillRect(rnd() * n, rnd() * n, 1, 2);
+  g.fillStyle = "#f2f2f2";
+  g.fillRect(0, 0, n, n);
+  const rnd = lcg(9);
+  for (let i = 0; i < 2600; i++) {
+    const v = rnd() < 0.5 ? 255 : 120 + Math.floor(rnd() * 60);
+    g.fillStyle = `rgba(${v},${v},${v},${0.1 + rnd() * 0.2})`;
+    g.fillRect(rnd() * n, rnd() * n, 1 + rnd() * 1.5, 1 + rnd() * 1.5);
   }
   return finish(cv);
 }
