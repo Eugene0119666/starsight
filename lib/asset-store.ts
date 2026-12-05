@@ -416,6 +416,22 @@ export async function renameAsset(id: string, name: string): Promise<void> {
   emit({ uploads: snap.uploads.map((x) => (x.id === id ? asset : x)) });
 }
 
+export async function setVenuePrice(id: string, priceSen: number): Promise<void> {
+  const asset = snap.uploads.find((model) => model.id === id && model.kind === "model");
+  if (!asset) throw new AssetError("The venue’s GLB is not in Assets.");
+  const r = await fetch(`/api/assets/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ venuePriceSen: priceSen }),
+  });
+  if (!r.ok) {
+    const b = (await r.json().catch(() => null)) as { message?: string } | null;
+    throw new AssetError(b?.message ?? "Could not save the venue price.");
+  }
+  const { asset: next } = (await r.json()) as { asset: Asset };
+  emit({ uploads: snap.uploads.map((model) => (model.id === id ? next : model)) });
+}
+
 export async function deleteAsset(id: string): Promise<void> {
   const r = await fetch(`/api/assets/${encodeURIComponent(id)}`, { method: "DELETE" });
   if (!r.ok) {

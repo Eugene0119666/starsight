@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   CalendarHeart,
+  CircleHelp,
   Coins,
   FolderOpen,
   LayoutGrid,
@@ -20,7 +21,6 @@ import { BRAND, STUDIO } from "@/lib/styles";
 const nav = [
   { href: "/", label: "Overview", icon: LayoutGrid, match: (p: string) => p === "/" },
   { href: "/events", label: "Events", icon: CalendarHeart, match: (p: string) => p.startsWith("/events") },
-  { href: "/items", label: "Items", icon: Package, match: (p: string) => p.startsWith("/items") },
   { href: "/assets", label: "Assets", icon: FolderOpen, match: (p: string) => p.startsWith("/assets") },
   { href: "/budgets", label: "Budgets", icon: Wallet, match: (p: string) => p.startsWith("/budgets") },
   { href: "/credits", label: "Credits", icon: Coins, match: (p: string) => p.startsWith("/credits") },
@@ -111,6 +111,10 @@ export function Sidebar() {
       )}
 
       <div className="mt-auto">
+        <Link href="/events/aisyah-daniel" className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-ink/80 hover:bg-sage-tint">
+          <CircleHelp className="h-4 w-4" strokeWidth={1.8} />
+          Demo guide
+        </Link>
         <div className="mt-3 border-t border-line px-1 pt-4">
           <div className="flex items-center gap-2.5">
             {user.avatarUrl ? (

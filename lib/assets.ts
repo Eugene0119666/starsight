@@ -27,6 +27,8 @@ export interface Asset {
   builtIn: boolean;
   /** Browser only: also saved in the studio library (lib/library.ts), so a laptop that lacks it fetches it from there. */
   synced?: boolean;
+  /** Price recorded when a GLB is added as a venue. */
+  venuePriceSen?: number;
 }
 
 export const ASSET_ID_RE = /^a-[0-9a-f]{16}$/;

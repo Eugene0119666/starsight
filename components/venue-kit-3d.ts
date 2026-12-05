@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { loadModel } from "@/lib/glb";
-import { courtLines, gardenLayout, kitParts, roofRiseCm, type GardenKit, type HallKit, type KitPart, type VenueKit } from "@/lib/venue-kit";
+import { courtLines, gardenLayout, hallPieces, kitParts, roofRiseCm, type GardenKit, type HallKit, type KitPart, type VenueKit } from "@/lib/venue-kit";
 import type { Space } from "@/lib/types";
 
 /**
@@ -97,7 +97,8 @@ function buildHall(kit: HallKit, space: Space, k: Kit3D): Omit<BuiltKit, "dispos
   floor.receiveShadow = true;
   group.add(floor);
   const lineMat = std(c.line, 0.7);
-  for (const l of courtLines(space)) {
+  const pc = hallPieces(kit);
+  for (const l of pc.courtLines ? courtLines(space) : []) {
     const m = new THREE.Mesh(keep(new THREE.PlaneGeometry(l.wCm / 100, l.dCm / 100)), lineMat);
     m.rotation.x = -Math.PI / 2;
     m.position.set(l.xCm / 100, 0.003, -l.zCm / 100);
@@ -135,21 +136,22 @@ function buildHall(kit: HallKit, space: Space, k: Kit3D): Omit<BuiltKit, "dispos
     add(new THREE.BoxGeometry(len, SKIRT, 0.025), skirtMat, SKIRT / 2, 0.0125);
     return g;
   };
-  // the windows are set into the left wall, so it gets an opening behind each one (see windowUnit)
+  // the windows are set into the long walls, so each wall gets an opening behind each of its windows (see windowUnit)
   const parts = kitParts(kit, space);
-  const openings = kit.elements.window.photoUrl || kit.elements.window.modelUrl
-    ? []
-    : parts
-        .filter((p) => p.element === "window")
-        .map((p) => {
-          const o = windowOpening(p.widthCm / 100, p.heightCm / 100);
-          // the left wall's own x runs towards the back of the hall, which is the part's zCm
-          return { x: p.zCm / 100, w: o.w, y0: p.yCm / 100 + o.y0, y1: p.yCm / 100 + o.y1 };
-        });
-  const left = wall(D, openings);
+  const openingsOn = (side: -1 | 1) =>
+    kit.elements.window.photoUrl || kit.elements.window.modelUrl
+      ? []
+      : parts
+          .filter((p) => p.element === "window" && Math.sign(p.xCm) === side)
+          .map((p) => {
+            const o = windowOpening(p.widthCm / 100, p.heightCm / 100);
+            // the left wall's own x runs towards the back of the hall (the part's zCm), the right wall's towards the front
+            return { x: (-side * p.zCm) / 100, w: o.w, y0: p.yCm / 100 + o.y0, y1: p.yCm / 100 + o.y1 };
+          });
+  const left = wall(D, openingsOn(-1));
   left.position.x = -W / 2;
   left.rotation.y = Math.PI / 2;
-  const right = wall(D);
+  const right = wall(D, openingsOn(1));
   right.position.x = W / 2;
   right.rotation.y = -Math.PI / 2;
   const front = wall(W);
@@ -198,7 +200,7 @@ function buildHall(kit: HallKit, space: Space, k: Kit3D): Omit<BuiltKit, "dispos
     holder.rotation.y = (-part.rotationDeg * Math.PI) / 180;
     const stand = hallPiece(kit, part, k);
     holder.add(stand);
-    (part.element === "truss" ? trusses : part.element === "window" ? onLeft : onBack).add(holder);
+    (part.element === "truss" ? trusses : part.element === "window" ? (part.xCm < 0 ? onLeft : onRight) : onBack).add(holder);
     const url = kit.elements[part.element].modelUrl;
     if (url) swapInModel(url, part, holder, stand, k);
   }
@@ -285,7 +287,8 @@ function hallPiece(kit: HallKit, part: KitPart, k: Kit3D): THREE.Group {
   const rise = roofRiseCm(kit, { widthCm: part.widthCm }) / 100;
   const eaves = h - rise;
   // timber panelling fills the gable above the walls, as in the photo
-  const pine = keep(boardTexture("#b9773a"));
+  const pc = hallPieces(kit);
+  const pine = keep(boardTexture(pc.gable));
   pine.repeat.set(1 / BOARD_TILE_M, 1 / BOARD_TILE_M);
   const gable = new THREE.Shape([new THREE.Vector2(-w / 2, eaves), new THREE.Vector2(w / 2, eaves), new THREE.Vector2(0, h)]);
   g.add(new THREE.Mesh(keep(new THREE.ShapeGeometry(gable)), keep(new THREE.MeshStandardMaterial({ map: pine, roughness: 0.7 }))));
@@ -302,9 +305,28 @@ function hallPiece(kit: HallKit, part: KitPart, k: Kit3D): THREE.Group {
     return g;
   }
 
-  stageEnd(g, kit, w, eaves, k);
+  if (pc.stage) stageEnd(g, kit, w, eaves, k);
+  else plainEnd(g, kit, w, eaves, k);
   box(std(c.timber, 0.8), w, 0.12, 0.08, 0, eaves, 0.04); // beam where the wall meets the gable
   return g;
+}
+
+/** An end wall with no stage: plaster, dado and skirting like the side walls. Local frame as stageEnd. */
+function plainEnd(g: THREE.Group, kit: HallKit, w: number, eaves: number, k: Kit3D) {
+  const { keep, std } = k;
+  const c = kit.colours;
+  const DADO = dadoHeight(eaves);
+  const add = (geo: THREE.BufferGeometry, mat: THREE.Material, y: number, z: number) => {
+    const m = new THREE.Mesh(keep(geo), mat);
+    m.position.set(0, y, z);
+    m.receiveShadow = true;
+    g.add(m);
+  };
+  add(new THREE.PlaneGeometry(w, eaves - DADO), std(c.wall, 1), DADO + (eaves - DADO) / 2, 0);
+  add(new THREE.PlaneGeometry(w, DADO - SKIRT_M), std(c.dado, 1), SKIRT_M + (DADO - SKIRT_M) / 2, 0);
+  const trim = std(c.skirting, 0.8);
+  add(new THREE.BoxGeometry(w, 0.05, 0.03), trim, DADO, 0.015);
+  add(new THREE.BoxGeometry(w, SKIRT_M, 0.025), trim, SKIRT_M / 2, 0.0125);
 }
 
 /** Skirting height, and the dado line: the same on every wall of the hall. */
@@ -346,10 +368,10 @@ function signTexture(draw: (g: CanvasRenderingContext2D, w: number, h: number) =
 }
 
 /** Patterned curtain fabric: brown and gold, as on the hall's windows. */
-function fabricTexture(): THREE.CanvasTexture {
+function fabricTexture(base = "#6a4523"): THREE.CanvasTexture {
   const n = 256;
   const [cv, g] = canvas(n);
-  g.fillStyle = "#6a4523";
+  g.fillStyle = base;
   g.fillRect(0, 0, n, n);
   const rnd = lcg(19);
   const cols = ["rgba(201,160,74,0.55)", "rgba(150,110,52,0.6)", "rgba(96,104,58,0.45)", "rgba(226,196,120,0.4)"];
@@ -370,6 +392,7 @@ function fabricTexture(): THREE.CanvasTexture {
 function stageEnd(g: THREE.Group, kit: HallKit, w: number, eaves: number, k: Kit3D) {
   const { keep, std } = k;
   const c = kit.colours;
+  const pc = hallPieces(kit);
   const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number, parent: THREE.Object3D = g) => {
     const m = new THREE.Mesh(keep(geo), mat);
     m.position.set(x, y, z);
@@ -428,7 +451,7 @@ function stageEnd(g: THREE.Group, kit: HallKit, w: number, eaves: number, k: Kit
 
   /* red velvet curtains, slightly parted */
   const velvet = keep(
-    new THREE.MeshPhysicalMaterial({ color: "#6e1016", roughness: 0.9, sheen: 1, sheenColor: new THREE.Color("#d0464c"), sheenRoughness: 0.45, side: THREE.DoubleSide }),
+    new THREE.MeshPhysicalMaterial({ color: pc.curtain, roughness: 0.9, sheen: 1, sheenColor: new THREE.Color(pc.curtain).lerp(new THREE.Color("#ffffff"), 0.35), sheenRoughness: 0.45, side: THREE.DoubleSide }),
   );
   const gap = Math.min(0.35, ow * 0.08);
   const cw = (ow - gap) / 2 + 0.06;
@@ -440,7 +463,8 @@ function stageEnd(g: THREE.Group, kit: HallKit, w: number, eaves: number, k: Kit
 
   /* a door either side, an exit sign over each, and the speakers high on the wall */
   const doorX = w * 0.367;
-  const doorsFit = doorX - 0.5 > ow / 2 + frameW + 0.15 && doorX + 0.5 < w / 2;
+  const roomForDoors = doorX - 0.5 > ow / 2 + frameW + 0.15 && doorX + 0.5 < w / 2;
+  const doorsFit = pc.stageDoors && roomForDoors;
   const exitTex = keep(
     signTexture((cx, W, H) => {
       cx.fillStyle = "#f3ecd6";
@@ -511,7 +535,7 @@ function stageEnd(g: THREE.Group, kit: HallKit, w: number, eaves: number, k: Kit
   }
   const box = std("#1b1b1b", 0.55);
   const grille = std("#2b2b2b", 0.9);
-  for (const sx of doorsFit ? [-w * 0.453, w * 0.425] : []) {
+  for (const sx of pc.speakers && roomForDoors ? [-w * 0.453, w * 0.425] : []) {
     const sp = new THREE.Group();
     sp.position.set(sx, Math.min(2.5, eaves - 0.55), 0.22);
     sp.rotation.x = 0.14; // angled down at the room
@@ -587,7 +611,7 @@ function windowUnit(g: THREE.Group, kit: HallKit, w: number, h: number, k: Kit3D
   const rod = add(new THREE.CylinderGeometry(0.014, 0.014, w + 0.06, 10), brass, 0, rodY, 0.1);
   rod.rotation.z = Math.PI / 2;
   for (const s of [-1, 1]) add(new THREE.SphereGeometry(0.03, 12, 8), brass, s * (w / 2 + 0.03), rodY, 0.1);
-  const fabricTex = keep(fabricTexture());
+  const fabricTex = keep(fabricTexture(hallPieces(kit).windowCurtain));
   fabricTex.repeat.set(1.2, 2);
   const fabric = keep(new THREE.MeshStandardMaterial({ map: fabricTex, roughness: 1, side: THREE.DoubleSide }));
   const cw = (w - o.w) / 2 + 0.13;
@@ -608,14 +632,16 @@ function hallDressing(kit: HallKit, space: Space, walls: { left: THREE.Group; ri
   const rise = roofRiseCm(kit, space) / 100;
   const bays = Math.max(1, Math.round(space.depthCm / kit.bayCm));
   const bay = D / bays;
+  const pc = hallPieces(kit);
+  const rightWindows = pc.windows === "right" || pc.windows === "both";
 
   // strip lights on both roof slopes, one per bay, a third of the way up
   const tubeMat = keep(new THREE.MeshStandardMaterial({ color: "#ffffff", emissive: "#fff6e0", emissiveIntensity: 1.6 }));
   const tubeGeo = keep(new THREE.BoxGeometry(0.07, 0.07, 1.2));
-  const tubes = new THREE.InstancedMesh(tubeGeo, tubeMat, bays * 2);
+  const tubes = new THREE.InstancedMesh(tubeGeo, tubeMat, pc.stripLights ? bays * 2 : 0);
   const m = new THREE.Matrix4();
   let n = 0;
-  for (let i = 0; i < bays; i++) {
+  for (let i = 0; i < (pc.stripLights ? bays : 0); i++) {
     for (const s of [-1, 1]) {
       const f = 0.33;
       m.makeTranslation(s * (W / 2) * (1 - f), H + rise * f - 0.08, -D / 2 + (i + 0.5) * bay);
@@ -625,7 +651,7 @@ function hallDressing(kit: HallKit, space: Space, walls: { left: THREE.Group; ri
   roofGroup.add(tubes);
 
   // the bar of stage lamps hung in front of the stage, as in the photo
-  if (D > 6 && W > 4) {
+  if (pc.stage && pc.stageLights && D > 6 && W > 4) {
     const bar = new THREE.Group();
     bar.position.set(0, H + 0.15, -D / 2 + Math.min(2.2, D * 0.14));
     const metal = keep(new THREE.MeshStandardMaterial({ color: "#c9c4b4", metalness: 0.45, roughness: 0.45 }));
@@ -659,10 +685,12 @@ function hallDressing(kit: HallKit, space: Space, walls: { left: THREE.Group; ri
     roofGroup.add(bar);
   }
 
-  // noticeboard near the front of the right wall, facing into the room
-  if (D > 4 && H > 2.6) {
+  // noticeboard near the front of the right wall, facing into the room; between the first two windows if it has any
+  const boardZ = rightWindows ? D / 2 - bay : D / 2 - Math.min(2.4, D * 0.18);
+  const boardFits = !rightWindows || bay - kit.window.widthCm / 100 > 2.1;
+  if (pc.noticeBoard && boardFits && D > 4 && H > 2.6) {
     const board = new THREE.Group();
-    board.position.set(W / 2 - 0.02, 1.75, D / 2 - Math.min(2.4, D * 0.18));
+    board.position.set(W / 2 - 0.02, 1.75, boardZ);
     board.rotation.y = -Math.PI / 2;
     const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
       const mesh = new THREE.Mesh(keep(geo), mat);
@@ -680,8 +708,8 @@ function hallDressing(kit: HallKit, space: Space, walls: { left: THREE.Group; ri
     walls.right.add(board);
   }
 
-  // side doorway towards the back of the right wall
-  if (D > 6) {
+  // side doorway towards the back of the right wall (not where the right wall has windows)
+  if (pc.sideDoor && !rightWindows && D > 6) {
     const door = new THREE.Group();
     door.position.set(W / 2 - 0.01, 0, -D / 2 + bay * 1.4);
     door.rotation.y = -Math.PI / 2;
@@ -702,9 +730,11 @@ function hallDressing(kit: HallKit, space: Space, walls: { left: THREE.Group; ri
   }
 
   // heater under the first window on the left wall
-  const heater = new THREE.Mesh(keep(new THREE.BoxGeometry(0.12, 0.45, 0.9)), std("#4a3a2a", 0.6));
-  heater.position.set(-W / 2 + 0.08, 0.3, D / 2 - bay * 0.5 - 0.9);
-  walls.left.add(heater);
+  if (pc.heater) {
+    const heater = new THREE.Mesh(keep(new THREE.BoxGeometry(0.12, 0.45, 0.9)), std("#4a3a2a", 0.6));
+    heater.position.set(-W / 2 + 0.08, 0.3, D / 2 - bay * 0.5 - 0.9);
+    walls.left.add(heater);
+  }
 }
 
 /* ═════════ garden ═════════ */

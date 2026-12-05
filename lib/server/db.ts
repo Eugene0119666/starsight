@@ -96,6 +96,8 @@ export function db(): Promise<NeonQueryFunction<false, false>> {
       updated_at bigint NOT NULL,
       PRIMARY KEY (owner_user_id, id)
     )`;
+    // Venue models carry the venue's hire price (Assets → Venue); additive, so older rows stay valid
+    await sql`ALTER TABLE pd_assets ADD COLUMN IF NOT EXISTS venue_price_sen integer`;
 
     await sql`CREATE TABLE IF NOT EXISTS pd_private_blobs (
       path text PRIMARY KEY,

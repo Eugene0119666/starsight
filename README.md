@@ -2,7 +2,7 @@
 
 3D event space preview for small event planners and the vendors who rent or sell event items.
 
-Formerly ProtoDrop. The GitHub repository and the live address (protodrop.vercel.app) keep the old name for now, and so do the browser storage keys, so saved data and client links keep working.
+Formerly ProtoDrop. Live at starsightmy.vercel.app, and still at protodrop.vercel.app. The two addresses keep separate browser data, so a plan made on one does not show on the other. The GitHub repository and the browser storage keys keep the old name, so saved data and client links keep working.
 
 ATOX x TAMAPUSC Malaysia AI Hackathon 2026 · Team MY-68 (MMU) · Tracks: SMEs (main) and Hi3D
 
@@ -18,17 +18,16 @@ A planner shows a client the event space in 3D before setup day, using the vendo
 
 | Step | Screen | What the user does | Main files |
 |---|---|---|---|
-| 0 | Items | Vendor adds an item: photo, real size in cm, price (rent or sale), colours, optional 3D model, the photo and model picked from Assets or uploaded there. It waits for review | `app/(workspace)/items/new/page.tsx`, `components/ItemForm.tsx`, `lib/items.ts` |
-| 0 | Item page | Vendor checks it: Approve, Needs a new model, or Reject, with a note. Items with a GLB show the model inside an outline of the typed size, with the size test (width and depth within 10% when scaled by height). Changing size or price sends an approved item back for review | `app/(workspace)/items/[id]/page.tsx`, `components/ModelCheck.tsx`, `lib/model-size.ts` |
-| 1 | Brief & space | Planner fills the brief and picks the space: room, stage wall or round table, with width, depth and height in cm. A room can take a venue look, "Village hall" or "Flower garden", drawn in code around the measured floor (see "A venue from one photo"), or a "Venue model (GLB)": the whole venue as one model, scaled to the measured width, with a report of how far its length and height are from the typed sizes (see "A venue as one model"). **Build from photos** makes that model from one photo per wall, in the browser (see "A venue from wall photos") | `app/(workspace)/events/[id]/page.tsx` (BriefStep, SpaceFields, VenueLook, VenueModelPanel), `lib/venue-kit.ts`, `lib/venue-model.ts`, `components/RoomFromPhotos.tsx`, `lib/room-from-photos.ts` |
-| 2 | Concept | Draft concept from a template, edit the palette, save up to 4 colour themes for the client | same file (ConceptStep, ThemeList), `lib/styles.ts` |
-| 3 | Items | Add approved items, drag them on a top view or in a 3D view, both to scale, rotate, set quantity and tint. The 3D view loads each item's Hi3D GLB (stand-in shapes for items without one), has overview, eye-level and top cameras, and can capture views for the client. With a venue model the walls facing the camera and the roof step aside, items go on an area (floor, stage, lawn) and stay on it, and buttons above the selected item rotate, copy or remove it. Each item gets a fit badge, e.g. "Too wide by 20 cm" | `components/ItemsStep.tsx`, `components/SpacePlan.tsx`, `components/ItemScene.tsx`, `components/FitBadge.tsx`, `lib/fit.ts` |
-| 4 | Layout | Procedural 3D venue (three.js), live colours, capture views for the client. Not to scale | same file (LayoutStep), `components/VenueScene.tsx` |
-| 5 | Quote & share | Vendor items with their prices plus delivery, the rest of the budget, a client link with QR code, and a WhatsApp message in English, Bahasa Melayu or 中文 | same file (BudgetStep, ItemQuotePanel, SharePanel, MessagePanel), `lib/quote.ts`, `lib/budget.ts`, `lib/messages.ts` |
+| 0 | Assets: Add asset | An item is a GLB with a name and a price; its size is read from the GLB. Upload the GLB, pick it from Assets, or **Make it from photos with Hi3D** (Claude reads the photos and writes the description Hi3D gets). Items can be placed at once. A venue GLB can be added with its price | `app/(workspace)/assets/new/page.tsx`, `app/(workspace)/assets/[id]/page.tsx`, `components/GLBItemForm.tsx`, `components/Hi3dMakeModel.tsx` |
+| 1 | Venue | Planner types the length, width and height and adds a front photo (back, left and right if they have them). Claude vision reads them: **Detailed pieces** (Claude picks the stage, curtains, windows, roof, lights and colours, and the code draws each piece) or **Simple shapes** (boxes, cylinders and spheres, saved as a GLB). **Change it** in words, or **Read again**. A 3D preview follows | `components/PhotoVenueStep.tsx`, `components/SceneFromPhotos.tsx`, `lib/vision-pieces.ts`, `lib/venue-kit.ts`, `components/venue-kit-3d.ts` |
+| 2 | Layout | Add items, drag them on a top view or in a 3D view, both to scale, rotate, set quantity and tint. A platform view looks down on the floor, stage or lawn, and chairs for the guest count and an aisle can be laid out. Each item gets a fit badge, e.g. "Too wide by 20 cm" | `components/ItemsStep.tsx`, `components/ItemScene.tsx`, `lib/platform-seating.ts`, `lib/fit.ts` |
+| 3 | Quote & share | Vendor items with their prices plus delivery, the rest of the budget, a client link with QR code, and a WhatsApp message in English, Bahasa Melayu or 中文 | `app/(workspace)/events/[id]/page.tsx` (BudgetStep, ItemQuotePanel, SharePanel, MessagePanel), `lib/quote.ts`, `lib/budget.ts`, `lib/messages.ts` |
 | 6 | Client page | Client opens `/e/[slug]` on their own phone, looks at the vendors' items in their space in 3D (to scale, with the planner's tints) or the venue mood, switches colour themes, reads the itemised quote, presses Approve or Request changes | `app/e/[slug]/page.tsx`, `app/api/share/[slug]/` |
 | 7 | Overview | Links sent, approvals, changes requested, median minutes to send a link, items waiting for review, placed items that do not fit | `app/(workspace)/page.tsx`, `lib/metrics.ts` |
 
 Events can be duplicated to start the next client from the same space, items and colours.
+
+The event flow is Jinyang's three steps (Venue, Layout, Quote & share); items live under Assets.
 
 **Assets** (sidebar): one library of photos and GLB models. Add a file once and pick it for any item or event's inspiration photo, without uploading it again (`app/(workspace)/assets/page.tsx`, `components/AssetPicker.tsx`, `lib/asset-store.ts`). See "Asset library" below.
 
@@ -60,7 +59,8 @@ protodrop/
 │       ├── share/[slug]/route.ts       C  GET, PUT, DELETE the published page
 │       ├── share/[slug]/feedback/      C  POST the client's response
 │       ├── share/[slug]/models/[id]/   B  uploaded models a published page uses (GET, HEAD, PUT)
-│       ├── hi3d/                       B  Hi3D from the app: status, connect, callback, disconnect, quote, generate, task/[id], task/[id]/model
+│       ├── hi3d/                       B  Hi3D from the app: status, connect, callback, disconnect, prompt (Claude), quote, generate, task/[id], task/[id]/model
+│       ├── vision/scene, vision/pieces B  Claude vision: venue photos to simple shapes, or to the coded hall's pieces
 │       ├── library/                    B  owner-scoped event templates: list, templates/[id]
 │       ├── models/route.ts             B  lists the built-in GLBs in public/models
 │       └── render/route.ts             B  AI concept endpoint, returns 501 until set up
@@ -76,7 +76,8 @@ protodrop/
 │   ├── ModelCheck.tsx                  B  model preview and size test on the item page
 │   ├── Hi3dConnect.tsx                 B  Admin-only Hi3D OAuth connection card on `/admin/hi3d`
 │   ├── Templates.tsx                   B  "Save as template" on an event, and the template list on the Events page
-│   ├── Hi3dMakeModel.tsx               B  "Make 3D model with Hi3D" on the item page: up to 4 pictures, video frames, description
+│   ├── Hi3dMakeModel.tsx               B  "Make 3D model with Hi3D" for an item or the venue: up to 4 pictures, video frames, Claude's description
+│   ├── SceneFromPhotos.tsx             B  "Build with Claude vision": venue photos to parts, Read again, Change it
 │   ├── RoomFromPhotos.tsx              B  "Build from photos" on the brief: a photo per wall, drag its corners, build the venue
 │   ├── VenueScene.tsx                  B  procedural 3D venue (step 4, not to scale)
 │   └── Stepper.tsx, Sidebar.tsx, TopBar.tsx, EventCards.tsx, PaletteEditor.tsx, Segmented.tsx
@@ -97,6 +98,10 @@ protodrop/
 │   ├── library-client.ts, templates-client.ts B  authenticated browser calls to /api/library; save and start templates
 │   ├── model-thumb.ts                  B  one still picture of a GLB for the library
 │   ├── hi3d/core.ts                    B  Hi3D reply reading, admin-key check, model settings (no network)
+│   ├── hi3d/prompt.ts                  B  what Claude is asked when it writes the Hi3D description
+│   ├── vision-scene.ts                 B  Claude vision request, prompt, plan checks and cost (no network)
+│   ├── vision-scene-3d.ts              B  Claude's parts to a GLB (three.js)
+│   ├── server/claude.ts                B  Claude settings, daily cap and errors for both routes
 │   ├── hi3d/server.ts                  B  Hi3D sign-in (OAuth), MCP tool calls, quote cap, download and shrink
 │   ├── hi3d/http.ts, hi3d/client.ts    B  route helpers; browser calls and models still being made
 │   ├── sha256.ts                          file hash, with a fallback for pages on plain http
@@ -146,7 +151,8 @@ Not built in part B yet: overlap checks between items, and splitting a fused Hi3
 | 3D generation | Hi3D's official MCP called by the app server with the planner's own sign-in (personal credits), shrunk with glTF Transform (Meshopt, WebP) | Built. Not yet run for a real model from the app |
 | Event templates | Per-user reusable event templates in Neon (`pd_library_templates`) or `.data/library.json` | Built and tested |
 | Tests | Vitest | 136 tests |
-| Hosting | Vercel (Hobby, free for non-commercial use) with Neon and Vercel Blob | Deployed at protodrop.vercel.app from `main` |
+| Hosting | Vercel (Hobby, free for non-commercial use) with Neon and Vercel Blob | Deployed at starsightmy.vercel.app (and protodrop.vercel.app) from `main` |
+| Vision | Claude API (`@anthropic-ai/sdk`), Sonnet 5.5 by default, from two server routes: venue from photos, and the description sent to Hi3D | Built and tested against a mock server. Not yet run against the live API |
 
 Cost: the local demo costs RM0 apart from Hi3D credits. Photos are resized to at most 900 px before saving so the browser store does not fill up.
 
@@ -191,7 +197,11 @@ StarSight uses passwordless **Continue with Google** (OpenID Connect via `openid
 
 ## Hi3D from the app (Admin MCP & Internal Quotas)
 
-The item page has **Make 3D model with Hi3D**: up to four pictures (front, back, left, right, or sharp frames picked from a walk-around video) plus an optional décor description go to Hi3D for a free live quote, the planner confirms the quoted price, and the finished model is shrunk into their private Assets and set on the item for vendor review.
+The item page has **Make 3D model with Hi3D**: up to four pictures (front, back, left, right, or sharp frames picked from a walk-around video) plus a description Claude writes from them go to Hi3D for a free live quote, the planner confirms the quoted price, and the finished model is shrunk into their private Assets and set on the item for vendor review.
+
+**More than one picture** (from Jinyang's editor): up to four pictures, in the order front, back, left, right, which the planner can reorder or remove. Besides photos, a short video walking round the item can give the frames: **Pick frames for me** splits the video into one stretch per free place and keeps the sharpest, best-lit moment of each, preferring ones that look different from those already picked; **Add the frame on screen** takes the paused frame. The video stays in the browser; only the kept frames are sent. All pictures are resized together to stay under Vercel's 4.5 MB request limit.
+
+**The description is written by Claude, not typed.** When the planner asks for the price, Claude reads the pictures and writes the description that goes to Hi3D with them (`app/api/hi3d/prompt`, `lib/hi3d/prompt.ts`): what the item is made of, its colours and parts, how it stands, and what to leave out (background, floor, people). Nobody edits it; it is shown with the price, before any credits are spent. One call costs about US$0.01 on Sonnet 5.5 (one picture at 2048 px is about 4,000 image tokens; the answer is about 300). If Claude is off or fails, the décor template filled in from the item's name, category, size and colours is sent instead, and the price card says why.
 
 **Demo MCP vs commercial API distinction:** StarSight allocations are **internal generation quotas** (no credit sales, payments, or rollover in this release). In demo mode, an admin connects their Hi3D MCP account (`https://agent.hi3d.ai/mcp`) on `/admin/hi3d` and grants demo budgets to planners on `/admin/users`. Because personal Hi3D credits are non-transferable, any public paid multi-tenant launch requires a separately authorized Hi3D commercial API or commercial agreement.
 
@@ -270,7 +280,7 @@ From Jinyang's scene editor (`scene-editor/`, merged with his commits). Pick **V
 - **Cutaway:** parts named `Front wall …`, `Rear wall …`, `Left wall …`, `Right wall …` and `Roof …` (his naming) hide when the camera is outside that wall or above the walls, so the overview looks into the venue like a doll's house and the eye-level view sees through the near wall. Unnamed parts set in a wall (windows, drapes) go with that wall, and unnamed parts above the walls (trusses, lights) go with the roof. A model in one piece (a scan, a Hi3D venue) has nothing to hide and shows whole. Tick off **Cutaway** to see it all.
 - **Areas:** parts named floor, ground, stage, platform, deck, lawn or grass, flat and at least 45 cm each way, become areas to place items on. The widest part sets an area's height (so a speaker hung on the stage wall does not lift the stage), the floor is pulled in from the walls and stops at a stage that runs across one end. With no named ground, most of the room is used, as in his editor. In step 3, **Place on** picks the area new items go on, **Move selected here** moves the selected item, items stand on their area's top and stay on it when dragged.
 - **Client page:** the venue model is sent with the proposal like the items' models, and only a built-in file or an uploaded asset is accepted.
-- **Replaced:** his photo-to-scene step (`Scene Builder - Photos to 3D.html`, `visual_layout.py`) sends the photos to a vision model through a signed-in Codex CLI. The app does the same job in code instead (next section). His scale handle is left out because item sizes are the vendor's measured sizes.
+- **Replaced:** his photo-to-scene step (`Scene Builder - Photos to 3D.html`, `visual_layout.py`) sends the photos to a vision model through a signed-in Codex CLI. The app does the same job with the Claude API instead ([A venue from photos with Claude vision](#a-venue-from-photos-with-claude-vision)), and also in code with no AI call (next section). His scale handle is left out because item sizes are the vendor's measured sizes.
 
 ## A venue from wall photos
 
@@ -289,6 +299,30 @@ How it works (`lib/room-from-photos.ts`, tested in `tests/room-from-photos.test.
 - **Colours:** each wall's colour is its photo's mean inside the dots. Floor and ceiling colours come from just below the floor line and just above the ceiling line.
 - Photos and corners stay while the page is open, so moving between steps keeps them. The built GLB is what lasts.
 
+## A venue from photos with Claude vision
+
+**Detailed pieces (the default in the Venue step).** Claude looks at the photos and answers which of the coded pieces the venue has and their colours, in a fixed schema (`lib/vision-pieces.ts`): for a hall, court lines, a stage with curtains, doors and speakers by the stage, windows on the left, right or both walls, strip lights, stage lamps, a noticeboard, a side door and a heater, plus roof pitch, truss spacing, window size and every colour; for a garden, the flower colours, bed depth, path, shrubs and trees. The village hall and flower garden code (`components/venue-kit-3d.ts`) then draws each piece in detail at the typed size. So Claude chooses and the code draws: nothing the model writes is run. Every value is checked again before it is drawn (`cleanPieces` in `lib/venue-kit.ts`), since the answer is stored with the event and reaches the client page. **Change it** works the same way ("windows on both sides", "green curtains", "no court lines"). The route is `app/api/vision/pieces`, with the same key, model, effort and daily limit as below; the answer is small, so a read should cost less than a shapes read (not yet measured live). A venue that is neither a hall nor a garden gets the closer of the two, so **Simple shapes** stays for those.
+
+
+Jinyang's editor sent the venue photos to a vision model through a Codex CLI signed in on his laptop, so it ran only there. **Build with Claude vision** under Venue model (GLB) does the same job from the server, so it works on the live site.
+
+1. Add up to four photos: front (looking at the stage or main view), rear, left and right. They are resized to 1280 px in the browser.
+2. **Read the photo** sends them, with the measured size, to `app/api/vision/scene`. Claude answers with the venue as 35 to 85 boxes, cylinders and spheres in his schema (`lib/vision-scene.ts`), checked against his limits (a part with a broken vector or an impossible size is left out and counted, instead of failing the whole venue), and the browser turns them into a GLB (`lib/vision-scene-3d.ts`), saves it to Assets and uses it as the venue model. Parts are named as in his editor, so the cutaway and the areas work.
+3. **Read again** starts over from the same photos, as pressing generate again did in his editor. **Change it** sends Claude's last answer back with a request (for example "the stage is on the left wall") and Claude returns the whole venue with only that changed. Each version is saved to Assets as v2, v3 and so on. Photos and the last answer stay while the page is open.
+
+**Make with Hi3D** sits beside it: the same photos go to Hi3D with a description Claude writes after reading them (an open-backed cutaway, the camera side open, the floor empty, nothing added that is not visible). Hi3D shows the price before anything is spent. A whole-venue Hi3D model came back fused and without scale before (see [A venue from one photo](#a-venue-from-one-photo)); whether Claude's description fixes that is untested.
+
+**Cost and limits.** Each read is a paid call on the server's Anthropic key: Sonnet 5.5 is US$2 in and US$10 out per million tokens, and a 1280 × 960 photo is about 1,600 image tokens (one token per 28 × 28 px), so a read with four photos and a 6,000-token answer is about US$0.08. The panel shows each read's tokens and cost. The server refuses calls from other sites, caps photos at four, and allows `VISION_DAILY_LIMIT` Claude calls a day (40 by default, both routes together; shared across servers only with the Neon database).
+
+| Setting | Default | |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | none (vision off) | Server only, in Vercel's Environment Variables. Never in the browser or in git |
+| `VISION_MODEL` | `claude-sonnet-5-5` | `claude-opus-5-5` to compare (about twice the cost) |
+| `VISION_EFFORT` | `medium` | `low` is cheaper and faster, `high` more careful |
+| `VISION_DAILY_LIMIT` | `40` | Claude calls a day |
+
+The shapes are simple, so a Claude vision venue looks blocky, and it is Claude's reading of the photos, not a measurement: items are still checked against the typed size.
+
 ## Known limits
 
 - Without `DATABASE_URL`, client pages live in server memory and workspace/quota state lives in `.data/state.json`. With `DATABASE_URL`, all user/workspace/quota/share state persists in Neon Postgres across devices.
@@ -302,7 +336,9 @@ How it works (`lib/room-from-photos.ts`, tested in `tests/room-from-photos.test.
 - Only the pelamin has a Hi3D model, made from a simulated picture. Hi3D returns a whole set as one mesh, so its parts cannot be moved separately.
 - Tint recolours the whole model: shading comes from the model, colour from the tint.
 - The village hall's sizes are estimated from the court lines in one photo, and the garden's from one photo by eye, not measured on site. The hall's pieces are modelled by eye from that photo: the curtain folds, door panels and window pattern are close, not exact copies.
-- Hi3D from the app is built and tested with mocked provider responses and guards; live generation requires an admin to connect Hi3D on `/admin/hi3d`.
+- Hi3D from the app is built and tested with mocked provider responses and guards, but no real model has been made from the app yet; live generation requires an admin to connect Hi3D on `/admin/hi3d`. Hi3D's reply shapes are read by field name, so a renamed field shows "came back in a shape the app does not know" instead of failing silently.
+- One Hi3D account per app copy: whoever connects pays for every model made from it.
+- Claude vision was first run live on 6 Dec on two single photos: the village hall (44 parts, 23 s, about US$0.04) and a flower garden (35 parts, 19 s, about US$0.03), Sonnet 5.5. The hall's roof panels came back sloping the same way; the prompt now spells out the roof's rotations, untested. Claude's Hi3D descriptions are tested against a mock of the API only. How well Sonnet 5.5 reads a venue, and whether Opus 5.5 reads it better, has not been compared.
 - All seed vendors, items and prices are made up.
 
 ## Evidence to record

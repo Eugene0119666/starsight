@@ -155,6 +155,11 @@ export function saveEvent(e: WeddingEvent) {
   scheduleEventPersist(nextEv, shareChanged || !exists);
 }
 
+export function patchEvent(id: string, patch: Partial<WeddingEvent>) {
+  const event = getEvent(cache, id);
+  if (event) saveEvent({ ...event, ...patch });
+}
+
 export function createEvent(): WeddingEvent {
   const now = Date.now();
   const e = baseEvent({ id: newId("e"), style: "malay", createdAt: now, updatedAt: now });
@@ -251,10 +256,8 @@ export function eventStatus(e: WeddingEvent): string {
   if (last) return last.decision === "approve" ? "Client approved" : "Changes requested";
   if (e.share.published) return "Sent to client";
   if (e.step >= 5) return "Quoting";
-  if (e.step === 4) return "Layout";
-  if (e.step === 3) return "Choosing items";
-  if (e.concept) return "Concept ready";
-  return "Brief";
+  if (e.step >= 3) return "Layout";
+  return "Venue";
 }
 
 /* ───────── items ───────── */
@@ -268,7 +271,7 @@ export function saveItem(it: Item) {
 }
 
 export function createItem(fields: Omit<Item, "id" | "createdAt" | "reviewedAt" | "status">): Item {
-  const it: Item = { ...fields, id: newId("it"), status: "review", createdAt: Date.now(), reviewedAt: null };
+  const it: Item = { ...fields, id: newId("it"), status: "approved", createdAt: Date.now(), reviewedAt: null };
   setCache({ ...cache, items: [it, ...cache.items] });
   void persistItem(it);
   return it;

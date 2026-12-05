@@ -283,7 +283,9 @@ function toPublicAssetDto(a: {
   bytes: number;
   thumb: string | null;
   createdAt: number;
+  venuePriceSen?: number | null;
 }): Asset {
+  const price = a.venuePriceSen === null || a.venuePriceSen === undefined ? undefined : Number(a.venuePriceSen);
   return {
     id: a.id,
     kind: a.kind,
@@ -293,18 +295,49 @@ function toPublicAssetDto(a: {
     thumb: a.thumb,
     createdAt: Number(a.createdAt),
     builtIn: false,
+    ...(price === undefined ? {} : { venuePriceSen: price }),
   };
+}
+
+const VENUE_PRICE_MAX_SEN = 100_000_000; // RM 1,000,000
+
+/** Set the hire price on one of the user's venue models (whole sen, 0 to RM 1,000,000). */
+export async function setAssetVenuePriceForUser(userId: string, assetId: string, priceSen: number): Promise<Asset> {
+  if (!ASSET_ID_RE.test(assetId)) throw new WorkspaceError("Asset not found.", "not_found", 404);
+  if (!Number.isInteger(priceSen) || priceSen < 0 || priceSen > VENUE_PRICE_MAX_SEN) {
+    throw new WorkspaceError("The venue price must be between RM 0 and RM 1,000,000.", "bad_request", 400);
+  }
+  const now = Date.now();
+  if (hasDb()) {
+    const sql = await db();
+    const rows = (await sql`
+      UPDATE pd_assets
+      SET venue_price_sen = ${priceSen}, updated_at = ${now}
+      WHERE owner_user_id = ${userId} AND id = ${assetId} AND kind = 'model'
+      RETURNING id, kind, name, mime, bytes, thumb, created_at, venue_price_sen
+    `) as { id: string; kind: AssetKind; name: string; mime: string; bytes: number; thumb: string | null; created_at: string; venue_price_sen: number | null }[];
+    const r = rows[0];
+    if (!r) throw new WorkspaceError("The venue’s 3D model is not in your assets.", "not_found", 404);
+    return toPublicAssetDto({ id: r.id, kind: r.kind, name: r.name, mime: r.mime, bytes: Number(r.bytes), thumb: r.thumb, createdAt: Number(r.created_at), venuePriceSen: r.venue_price_sen });
+  }
+  return withLocalState((s) => {
+    const a = s.assets[userId]?.[assetId];
+    if (!a || a.kind !== "model") throw new WorkspaceError("The venue’s 3D model is not in your assets.", "not_found", 404);
+    a.venuePriceSen = priceSen;
+    a.updatedAt = now;
+    return toPublicAssetDto(a);
+  });
 }
 
 export async function listAssetsForUser(userId: string): Promise<Asset[]> {
   if (hasDb()) {
     const sql = await db();
     const rows = (await sql`
-      SELECT id, kind, name, mime, bytes, thumb, created_at
+      SELECT id, kind, name, mime, bytes, thumb, created_at, venue_price_sen
       FROM pd_assets
       WHERE owner_user_id = ${userId}
       ORDER BY created_at DESC
-    `) as { id: string; kind: AssetKind; name: string; mime: string; bytes: number; thumb: string | null; created_at: string }[];
+    `) as { id: string; kind: AssetKind; name: string; mime: string; bytes: number; thumb: string | null; created_at: string; venue_price_sen: number | null }[];
     return rows.map((r) =>
       toPublicAssetDto({
         id: r.id,
@@ -314,6 +347,7 @@ export async function listAssetsForUser(userId: string): Promise<Asset[]> {
         bytes: Number(r.bytes),
         thumb: r.thumb,
         createdAt: Number(r.created_at),
+        venuePriceSen: r.venue_price_sen,
       }),
     );
   }
@@ -329,7 +363,7 @@ export async function getAssetForUser(userId: string, assetId: string): Promise<
   if (hasDb()) {
     const sql = await db();
     const rows = (await sql`
-      SELECT id, kind, name, mime, bytes, thumb, storage_key, created_at
+      SELECT id, kind, name, mime, bytes, thumb, storage_key, created_at, venue_price_sen
       FROM pd_assets
       WHERE owner_user_id = ${userId} AND id = ${assetId}
     `) as {
@@ -341,6 +375,7 @@ export async function getAssetForUser(userId: string, assetId: string): Promise<
       thumb: string | null;
       storage_key: string;
       created_at: string;
+      venue_price_sen: number | null;
     }[];
     const r = rows[0];
     if (!r) return null;
@@ -353,6 +388,7 @@ export async function getAssetForUser(userId: string, assetId: string): Promise<
         bytes: Number(r.bytes),
         thumb: r.thumb,
         createdAt: Number(r.created_at),
+        venuePriceSen: r.venue_price_sen,
       }),
       storageKey: r.storage_key,
     };
@@ -623,8 +659,8 @@ export async function renameAssetForUser(userId: string, assetId: string, nextNa
       UPDATE pd_assets
       SET name = ${clean}, updated_at = ${now}
       WHERE owner_user_id = ${userId} AND id = ${assetId}
-      RETURNING id, kind, name, mime, bytes, thumb, created_at
-    `) as { id: string; kind: AssetKind; name: string; mime: string; bytes: number; thumb: string | null; created_at: string }[];
+      RETURNING id, kind, name, mime, bytes, thumb, created_at, venue_price_sen
+    `) as { id: string; kind: AssetKind; name: string; mime: string; bytes: number; thumb: string | null; created_at: string; venue_price_sen: number | null }[];
     if (!rows[0]) throw new WorkspaceError("Asset not found.", "not_found", 404);
     return toPublicAssetDto({
       id: rows[0].id,
@@ -634,6 +670,7 @@ export async function renameAssetForUser(userId: string, assetId: string, nextNa
       bytes: Number(rows[0].bytes),
       thumb: rows[0].thumb,
       createdAt: Number(rows[0].created_at),
+      venuePriceSen: rows[0].venue_price_sen,
     });
   }
 

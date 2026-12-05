@@ -77,6 +77,14 @@ export interface Hi3dGenerateResult {
   idempotent: boolean;
 }
 
+/** The description Claude wrote from the pictures, and what writing it cost on the server's Anthropic key. */
+export interface Hi3dWrittenPrompt {
+  prompt: string;
+  model: string;
+  usage: { input: number; output: number };
+  costUsd: number | null;
+}
+
 export interface Hi3dTask {
   state: "running" | "done" | "failed";
   progress: number | null;
@@ -100,6 +108,9 @@ export const hi3d = {
   /** Live quote from Hi3D (free), bound to the signed-in planner. */
   quote: (references: Reference[], prompt: string, item?: { itemId?: string; itemName?: string }) =>
     json<Hi3dQuote>("/api/hi3d/quote", { method: "POST", body: { references, prompt, itemId: item?.itemId, itemName: item?.itemName } }),
+  /** Claude reads the pictures and writes the description sent to Hi3D with them. Free on Hi3D, a small Claude cost. */
+  prompt: (body: { kind: "venue" | "item"; references: Reference[]; name: string; facts: string }) =>
+    json<Hi3dWrittenPrompt>("/api/hi3d/prompt", { method: "POST", body }),
   /** Confirm and reserve internal StarSight credits before submitting the quoted Hi3D job. */
   generate: (quoteId: string) =>
     json<Hi3dGenerateResult>("/api/hi3d/generate", { method: "POST", body: { quoteId, confirmed: true } }),

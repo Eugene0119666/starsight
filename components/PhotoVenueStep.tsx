@@ -1,0 +1,102 @@
+"use client";
+
+import dynamic from "next/dynamic";
+import { useState } from "react";
+import { Segmented } from "@/components/Segmented";
+import { SceneFromPhotos, type VisionMode } from "@/components/SceneFromPhotos";
+import type { Space } from "@/lib/types";
+import { kitOf, piecesSpace } from "@/lib/venue-kit";
+import { venueModelOf } from "@/lib/venue-model";
+
+const Preview = dynamic(() => import("@/components/ItemScene"), { ssr: false });
+
+const dimensions = [
+  { key: "depthCm", label: "Length (m)", min: 2 },
+  { key: "widthCm", label: "Width (m)", min: 2 },
+  { key: "heightCm", label: "Height (m)", min: 1.5 },
+] as const;
+type Sizes = Record<(typeof dimensions)[number]["key"], string>;
+
+const MODES: { v: VisionMode; label: string }[] = [
+  { v: "pieces", label: "Detailed pieces" },
+  { v: "shapes", label: "Simple shapes" },
+];
+
+/**
+ * Step 1 of Jinyang's event flow: the venue from photos. The planner types the measured sizes and adds a front photo
+ * (and back, left and right if they have them); Claude vision reads the photos (components/SceneFromPhotos). With
+ * "Detailed pieces" Claude picks the venue's coded pieces and colours and the kit's code draws them
+ * (lib/vision-pieces); "Simple shapes" builds the venue from boxes, cylinders and spheres as a GLB. Either way the
+ * planner can change it in words ("Change it") or read the photos again. Replaces the first version, which laid the
+ * photos flat on the walls.
+ */
+export function PhotoVenueStep({ eventId, space, venueName, canContinue, onBuilt, onContinue }: {
+  eventId: string;
+  space: Space;
+  venueName: string;
+  canContinue: boolean;
+  onBuilt: (space: Space) => void;
+  onContinue: () => void;
+}) {
+  const model = venueModelOf(space);
+  const kit = kitOf(space);
+  const built = Boolean(model || kit);
+  const [mode, setMode] = useState<VisionMode>(model ? "shapes" : "pieces");
+  const [sizes, setSizes] = useState<Sizes>(() => ({
+    depthCm: built || canContinue ? String(space.depthCm / 100) : "",
+    widthCm: built || canContinue ? String(space.widthCm / 100) : "",
+    heightCm: built || canContinue ? String(space.heightCm / 100) : "",
+  }));
+  const valid = (s: Sizes) => dimensions.every(({ key, min }) => Number(s[key]) >= min && Number(s[key]) <= 100);
+  const cm = (s: Sizes) => ({ widthCm: Math.round(Number(s.widthCm) * 100), depthCm: Math.round(Number(s.depthCm) * 100), heightCm: Math.round(Number(s.heightCm) * 100) });
+  const complete = valid(sizes);
+  const typed: Space = complete ? { ...space, kind: "room", ...cm(sizes) } : space;
+
+  /** Sizes apply as they are typed, to the venue already built too, so the preview and the fit check follow them. */
+  const setSize = (key: keyof Sizes, value: string) => {
+    const next = { ...sizes, [key]: value };
+    setSizes(next);
+    if (!valid(next) || !built) return;
+    const c = cm(next);
+    onBuilt({ ...space, kind: "room", ...c, pieces: space.pieces ? { ...space.pieces, ...c } : space.pieces });
+  };
+
+  return (
+    <section className="card p-5 sm:p-6">
+      <h2 className="text-lg font-bold">Upload images to 3D</h2>
+      <p className="mt-1 text-sm text-muted">Front photo and dimensions are required. Claude vision reads the photos and the venue is drawn at your sizes.</p>
+      <div className="mt-4 grid grid-cols-3 gap-3">
+        {dimensions.map(({ key, label, min }) => (
+          <label className="block min-w-0" key={key}>
+            <span className="label">{label}</span>
+            <input className="field" type="number" min={min} max={100} step="0.01" value={sizes[key]} onChange={(event) => setSize(key, event.target.value)} required />
+          </label>
+        ))}
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Segmented<VisionMode> value={mode} options={MODES} onChange={setMode} />
+        <span className="text-xs text-muted">{mode === "pieces" ? "Claude picks stage, curtains, windows, roof, lights and colours; the code draws them in detail." : "Claude builds the venue from simple 3D shapes, saved to Assets as a GLB."}</span>
+      </div>
+      <SceneFromPhotos
+        key={mode}
+        draftKey={eventId}
+        sp={typed}
+        name={venueName}
+        mode={mode}
+        disabledReason={complete ? null : "Enter the length, width and height first."}
+        onPieces={(p) => {
+          onBuilt(piecesSpace(p));
+          setSizes({ depthCm: String(p.depthCm / 100), widthCm: String(p.widthCm / 100), heightCm: String(p.heightCm / 100) });
+        }}
+        onBuilt={(ref) => onBuilt({ kind: "room", ...cm(sizes), kit: null, pieces: null, venueModel: ref })}
+      />
+      {built && (
+        <div className="relative mt-5 h-[420px] overflow-hidden rounded-2xl border border-line" aria-label="3D venue preview" role="region">
+          <Preview space={space} placements={[]} items={[]} />
+        </div>
+      )}
+      {kit && <p className="mt-2 text-xs text-muted">{kit.about} {kit.sizeNote}</p>}
+      {(built || canContinue) && <button type="button" className="btn-primary mt-4" onClick={onContinue}>Continue to layout</button>}
+    </section>
+  );
+}

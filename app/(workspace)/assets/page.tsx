@@ -1,69 +1,82 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
-import { Coins, Loader2, Pencil, Plus, Shield, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Box, Coins, Shield } from "lucide-react";
 import { TopBar } from "@/components/TopBar";
-import { Segmented } from "@/components/Segmented";
 import { AssetThumb } from "@/components/AssetThumb";
-import { useUpload } from "@/components/AssetPicker";
+import { ItemThumb } from "@/components/ItemThumb";
 import { useAuth } from "@/components/AuthProvider";
-import { deleteAsset, renameAsset, useAssets } from "@/lib/asset-store";
-import { MODEL_WARN_BYTES, NAME_MAX, fmtBytes, itemsUsingModel, modelRefOf, type Asset, type AssetKind } from "@/lib/assets";
+import { findModel, modelObjectUrl, useAssets } from "@/lib/asset-store";
+import { assetIdOf, modelRefOf, type Asset } from "@/lib/assets";
 import { useDB } from "@/lib/store";
+import { fmtSen } from "@/lib/quote";
+import { SAMPLE_HALL, venueModelOf } from "@/lib/venue-model";
 
-type Filter = "all" | AssetKind;
+type Category = "item" | "venue";
 
-/**
- * Owner-scoped private asset library: photos and 3D models synced to the signed-in planner's account.
- * Private files remain private until explicitly referenced by a published client proposal.
- */
 export default function AssetsPage() {
   const { user, credits } = useAuth();
-  const lib = useAssets();
-  const db = useDB();
-  const [filter, setFilter] = useState<Filter>("all");
-  const [note, setNote] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
-  const { busy, error, upload } = useUpload((r) => setNote(r.existed ? `“${r.asset.name}” is already in your assets.` : `Added “${r.asset.name}”.`));
-  const all = [...lib.uploads, ...lib.builtIn];
-  const shown = all.filter((a) => filter === "all" || a.kind === filter);
-  const count = (f: Filter) => all.filter((a) => f === "all" || a.kind === f).length;
+  const library = useAssets();
+  const { items, events } = useDB();
+  const [category, setCategory] = useState<Category>("item");
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("category") === "venue") setCategory("venue");
+  }, []);
+  const [error, setError] = useState("");
+  const pricedModels = new Set(items.map((item) => item.modelUrl));
+  const models = [...library.uploads, ...library.builtIn].filter((asset) => asset.kind === "model");
+  const venueRefs = new Set([SAMPLE_HALL.url, ...events.map((event) => venueModelOf(event.space))]);
+  const isVenue = (asset: Asset) => asset.venuePriceSen !== undefined || venueRefs.has(modelRefOf(asset));
+  const venues = models.filter(isVenue);
+  const unpricedItems = models.filter((asset) => !isVenue(asset) && !pricedModels.has(modelRefOf(asset)));
+  const visibleModels = category === "venue" ? venues : unpricedItems;
+
+  async function download(ref: string, name: string) {
+    setError("");
+    try {
+      const id = assetIdOf(ref);
+      const href = id ? await modelObjectUrl(id) : ref;
+      if (!href) throw new Error("This GLB is missing from your assets.");
+      const link = document.createElement("a");
+      link.href = href;
+      link.download = name + ".glb";
+      link.click();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not download this GLB.");
+    }
+  }
+
+  const modelCell = (ref: string | null, name: string, edit: string) => ref ? (
+    <button type="button" className="text-sm font-medium text-forest hover:underline" onClick={() => void download(ref, name)}>Download GLB</button>
+  ) : (
+    <Link href={edit} className="text-sm font-medium text-forest hover:underline">Add GLB</Link>
+  );
+  const modelHref = (asset: Asset) => `/assets/new?model=${encodeURIComponent(modelRefOf(asset))}`;
 
   return (
     <>
       <TopBar crumbs={[{ label: "Workspace", href: "/" }, { label: "Assets" }]} />
-      <main className="mx-auto max-w-6xl px-6 py-8 lg:px-10">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <h1 className="text-3xl font-bold tracking-tight">Assets</h1>
-            <p className="mt-1 max-w-2xl text-muted">Private photos and 3D models synced to your account. Add a file once, then pick it for any item or event across devices.</p>
-          </div>
-          <button type="button" className="btn-primary" disabled={busy} onClick={() => fileRef.current?.click()}>
-            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} {busy ? "Adding…" : "Add photos or models"}
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            multiple
-            accept="image/png,image/jpeg,image/webp,.glb,model/gltf-binary"
-            className="hidden"
-            onChange={(e) => {
-              setNote(null);
-              void upload(e.target.files);
-              e.target.value = "";
-            }}
-          />
+      <main className="mx-auto max-w-4xl px-6 py-8 lg:px-10">
+        <div className="flex items-center justify-between gap-4">
+          <h1 className="text-3xl font-bold tracking-tight">Assets</h1>
+          <Link href={`/assets/new?category=${category}`} className="btn-primary">Add asset</Link>
         </div>
-
-        <section className="card mt-6 flex flex-wrap items-center justify-between gap-4 p-5">
+        <div aria-label="Asset category" role="group" className="mt-5 flex gap-2">
+          {(["item", "venue"] as const).map((type) => (
+            <button key={type} type="button" aria-pressed={category === type} className={category === type ? "btn-primary" : "btn-ghost"} onClick={() => setCategory(type)}>
+              {type === "item" ? "Item" : "Venue"}
+            </button>
+          ))}
+        </div>
+        <section className="card mt-5 flex flex-wrap items-center justify-between gap-4 p-5">
           <div>
             <div className="flex items-center gap-2 text-sm font-semibold">
               <Coins className="h-4 w-4 text-forest" /> Your 3D generation quota
             </div>
             <p className="mt-1 text-xs text-muted">
               Available: <strong className="text-ink">{credits.available}</strong> · Reserved: <strong className="text-ink">{credits.reserved}</strong> · Used:{" "}
-              <strong className="text-ink">{credits.used}</strong> (of {credits.allowance} allocated). Generate models from any item page using Hi3D’s live quote.
+              <strong className="text-ink">{credits.used}</strong> (of {credits.allowance} allocated). Assets are private to your account and synced across devices.
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -77,137 +90,49 @@ export default function AssetsPage() {
             )}
           </div>
         </section>
-
-        <div
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault();
-            setNote(null);
-            void upload(e.dataTransfer.files);
-          }}
-          className="mt-5 rounded-2xl border border-dashed border-line bg-sage-tint/40 px-4 py-3 text-center text-sm text-muted"
-        >
-          Drop photos (PNG, JPG, WebP) or GLB models here. The same file added twice is kept once.
+        {(library.error || error) && <p role="alert" className="mt-3 text-sm text-red-400">{error || library.error}</p>}
+        <div className="card mt-5 overflow-x-auto">
+          <table className="w-full text-left">
+            <thead className="border-b border-line text-sm text-muted">
+              <tr><th scope="col" className="px-4 py-3">Layout</th><th scope="col" className="px-4 py-3">Price</th><th scope="col" className="px-4 py-3">GLB file</th></tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {category === "item" && items.map((item) => {
+                const asset = findModel(library, item.modelUrl);
+                const edit = `/assets/${item.id}`;
+                return (
+                  <tr key={item.id}>
+                    <td className="px-4 py-3">
+                      <Link href={edit} className="flex items-center gap-3 font-semibold hover:underline">
+                        {asset ? <AssetThumb asset={asset} className="h-10 w-10 shrink-0" /> : item.modelUrl ? <Box className="h-5 w-5 shrink-0" /> : <ItemThumb item={item} className="h-10 w-10 shrink-0" />}
+                        {item.name}
+                      </Link>
+                    </td>
+                    <td className="whitespace-nowrap px-4 py-3 tabular-nums">{fmtSen(item.priceSen)}</td>
+                    <td className="whitespace-nowrap px-4 py-3">{modelCell(item.modelUrl, item.name, edit)}</td>
+                  </tr>
+                );
+              })}
+              {visibleModels.map((asset) => (
+                <tr key={asset.id}>
+                  <td className="px-4 py-3">
+                    {category === "item" ? (
+                      <Link href={modelHref(asset)} className="flex items-center gap-3 font-semibold hover:underline"><AssetThumb asset={asset} className="h-10 w-10 shrink-0" />{asset.name}</Link>
+                    ) : (
+                      <div className="flex items-center gap-3 font-semibold"><AssetThumb asset={asset} className="h-10 w-10 shrink-0" />{asset.name}</div>
+                    )}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3">
+                    {category === "item" ? <Link href={modelHref(asset)} className="text-sm text-forest hover:underline">Set price</Link> : asset.venuePriceSen === undefined ? "—" : fmtSen(asset.venuePriceSen)}
+                  </td>
+                  <td className="whitespace-nowrap px-4 py-3">{modelCell(modelRefOf(asset), asset.name, modelHref(asset))}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
-        {(error || lib.error) && <p className="mt-3 text-sm text-red-400">{error ?? lib.error}</p>}
-        {note && !error && <p className="mt-3 text-sm text-emerald-300">{note}</p>}
-
-        <div className="mt-6">
-          <Segmented<Filter>
-            value={filter}
-            onChange={setFilter}
-            options={[
-              { v: "all", label: `All (${count("all")})` },
-              { v: "photo", label: `Photos (${count("photo")})` },
-              { v: "model", label: `3D models (${count("model")})` },
-            ]}
-          />
-        </div>
-
-        <div className="mt-5 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {shown.map((a) => (
-            <AssetCard key={a.id} asset={a} usedBy={a.kind === "model" ? itemsUsingModel(a, db.items).map((i) => i.name) : []} />
-          ))}
-        </div>
-        {lib.ready && shown.length === 0 && <p className="mt-2 text-sm text-muted">Nothing here yet.</p>}
-        {!lib.ready && <p className="mt-2 text-sm text-muted">Loading your assets…</p>}
-
-        <p className="mt-8 max-w-3xl text-xs leading-relaxed text-muted">
-          Uploaded assets are stored privately for your signed-in account and synced across devices. Draft files never enter public storage; only 3D models explicitly referenced by a published proposal are published for the guest preview link.
-        </p>
+        {(category === "venue" || !items.length) && !visibleModels.length && <p className="mt-4 text-sm text-muted">{library.ready ? "No assets yet." : "Loading assets…"}</p>}
       </main>
     </>
-  );
-}
-
-function AssetCard({ asset: a, usedBy }: { asset: Asset; usedBy: string[] }) {
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState(a.name);
-  const [confirm, setConfirm] = useState(false);
-  const [delErr, setDelErr] = useState<string | null>(null);
-  const newItem = a.kind === "photo" ? `/items/new?photo=${a.id}` : `/items/new?model=${encodeURIComponent(modelRefOf(a))}`;
-
-  return (
-    <div className="card flex flex-col gap-3 p-4">
-      <div className="flex gap-4">
-        <AssetThumb asset={a} className="h-20 w-20" />
-        <div className="min-w-0 flex-1">
-          {editing ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void renameAsset(a.id, name).then(() => setEditing(false));
-              }}
-            >
-              <input
-                autoFocus
-                aria-label="Asset name"
-                className="field py-1.5"
-                maxLength={NAME_MAX}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                onBlur={() => void renameAsset(a.id, name).then(() => setEditing(false))}
-              />
-            </form>
-          ) : (
-            <div className="truncate font-semibold">{a.name}</div>
-          )}
-          <div className="mt-0.5 text-xs text-muted">
-            {a.kind === "photo" ? "Photo" : "3D model"} · {fmtBytes(a.bytes)} · {a.builtIn ? "Built in" : "Private upload"}
-          </div>
-          {a.kind === "model" && <div className="mt-1 text-xs text-muted">{usedBy.length ? `Used by ${usedBy.join(", ")}` : "Not used by any item"}</div>}
-          {a.kind === "model" && a.bytes > MODEL_WARN_BYTES && (
-            <div className="mt-1 flex items-center gap-1 text-xs text-amber-300">
-              <TriangleAlert className="h-3.5 w-3.5" /> Large: phones may be slow. Shrink it with npm run shrink-model.
-            </div>
-          )}
-          {delErr && <p className="mt-1 text-xs text-red-400">{delErr}</p>}
-        </div>
-      </div>
-
-      <div className="mt-auto flex flex-wrap items-center gap-2 border-t border-line pt-3">
-        <Link href={newItem} className="btn-ghost px-3 py-1.5 text-xs">
-          <Plus className="h-3.5 w-3.5" /> New item from this
-        </Link>
-        {!a.builtIn && (
-          <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={() => setEditing(true)}>
-            <Pencil className="h-3.5 w-3.5" /> Rename
-          </button>
-        )}
-        {!a.builtIn &&
-          (confirm ? (
-            <span className="flex items-center gap-2 text-xs">
-              {usedBy.length ? (
-                <span className="text-red-300">
-                  Used by {usedBy.length === 1 ? "an item" : `${usedBy.length} items`}. Pick another model for {usedBy.length === 1 ? "it" : "them"} first.
-                </span>
-              ) : (
-                <>
-                  <span className="text-red-300">Delete from your account?</span>
-                  <button
-                    type="button"
-                    className="font-semibold text-red-300 hover:underline"
-                    onClick={() =>
-                      void deleteAsset(a.id).catch((e) => {
-                        setDelErr(e instanceof Error ? e.message : "Could not delete.");
-                        setConfirm(false);
-                      })
-                    }
-                  >
-                    Delete
-                  </button>
-                </>
-              )}
-              <button type="button" className="text-muted hover:underline" onClick={() => setConfirm(false)}>
-                Cancel
-              </button>
-            </span>
-          ) : (
-            <button type="button" className="ml-auto rounded-lg p-1.5 text-muted hover:text-red-400" aria-label={`Delete ${a.name}`} onClick={() => setConfirm(true)}>
-              <Trash2 className="h-4 w-4" />
-            </button>
-          ))}
-      </div>
-    </div>
   );
 }

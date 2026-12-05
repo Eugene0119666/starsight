@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { db, hasDb } from "./db";
@@ -28,7 +29,8 @@ async function readAll(): Promise<Record<string, string>> {
 
 async function writeAll(all: Record<string, string>) {
   await mkdir(DATA_DIR, { recursive: true });
-  const tmp = `${FILE}.tmp`;
+  // a temp name of its own, so two writers (parallel test files, two dev requests) never rename the same file
+  const tmp = `${FILE}.${process.pid}.${randomUUID()}.tmp`;
   await writeFile(tmp, JSON.stringify(all), { mode: 0o600 });
   await rename(tmp, FILE);
 }
