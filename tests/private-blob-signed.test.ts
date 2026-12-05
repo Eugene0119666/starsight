@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as listAssetsRoute, POST as directUploadAssetRoute } from "@/app/api/assets/route";
 import { POST as presignedUploadRoute } from "@/app/api/assets/upload/route";
 import { POST as finalizeUploadRoute } from "@/app/api/assets/finalize/route";
@@ -8,6 +8,7 @@ import { GET as getAssetContentRoute } from "@/app/api/assets/[id]/content/route
 import { POST as quoteRoute } from "@/app/api/hi3d/quote/route";
 import { POST as generateRoute } from "@/app/api/hi3d/generate/route";
 import { GET as getTaskModelRoute } from "@/app/api/hi3d/task/[id]/model/route";
+import { clearAssetClientState, uploadPrivateAssetBlob } from "@/lib/asset-store";
 import { MODEL_MAX_BYTES, PHOTO_MAX_BYTES, assetIdFromHash } from "@/lib/assets";
 import { SESSION_COOKIE_NAME, createSession } from "@/lib/auth/session";
 import { upsertGoogleUser } from "@/lib/auth/users";
@@ -22,6 +23,12 @@ import { resetLocalStateForTests } from "@/lib/server/local-state";
 
 const TEST_PRIVATE_TOKEN = "vercel_blob_rw_testprivate01_secret123456";
 const STORE_HOST = "testprivate01.private.blob.vercel-storage.com";
+
+const uploadPresignedMock = vi.hoisted(() => vi.fn());
+vi.mock("@vercel/blob/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@vercel/blob/client")>();
+  return { ...actual, uploadPresigned: uploadPresignedMock };
+});
 
 function makeGlbOfSize(sizeBytes: number, seedByte = 0x2a): Uint8Array {
   const out = new Uint8Array(sizeBytes);
@@ -63,6 +70,21 @@ function createInMemoryPrivateBlobMock() {
   const deletedUrls: string[] = [];
 
   const toUrl = (pathname: string) => `https://${STORE_HOST}/${pathname}`;
+
+  /** Simulates Vercel Private Blob honoring signed `vercel-blob-allow-overwrite` on direct browser PUT. */
+  const putWithPresignedPayload = (
+    pathname: string,
+    presignedUrlPayload: { params: Record<string, string> },
+    bytes: Uint8Array,
+    contentType: string,
+  ): { ok: true } | { ok: false; status: number; error: string } => {
+    const allowOverwrite = presignedUrlPayload.params["vercel-blob-allow-overwrite"] === "true";
+    if (store.has(pathname) && !allowOverwrite) {
+      return { ok: false, status: 409, error: "This blob already exists and allowOverwrite is false." };
+    }
+    store.set(pathname, { pathname, url: toUrl(pathname), contentType, bytes: new Uint8Array(bytes) });
+    return { ok: true };
+  };
 
   const driver: Partial<PrivateBlobDriver> = {
     // Keep real `@vercel/blob` `presignUrl` to exercise actual HMAC signing & URL construction!
@@ -192,7 +214,7 @@ function createInMemoryPrivateBlobMock() {
     }) as PrivateBlobDriver["del"],
   };
 
-  return { store, issuedTokens, deletedUrls, driver, toUrl };
+  return { store, issuedTokens, deletedUrls, driver, toUrl, putWithPresignedPayload };
 }
 
 describe("Vercel Private Blob signed upload/read path (> 4.5 MB) and retained local path", () => {
@@ -281,6 +303,7 @@ describe("Vercel Private Blob signed upload/read path (> 4.5 MB) and retained lo
     expect(signJson.presignedUrlPayload.params["vercel-blob-allowed-content-types"]).toBe("model/gltf-binary");
     expect(signJson.presignedUrlPayload.params["vercel-blob-maximum-size-in-bytes"]).toBe(String(bigGlb.length));
     expect(signJson.presignedUrlPayload.params["vercel-blob-add-random-suffix"]).toBe("false");
+    expect(signJson.presignedUrlPayload.params["vercel-blob-allow-overwrite"]).toBe("false");
 
     // Verify token was narrowly scoped strictly to PUT + exact owner pathname + bounded type/size + short TTL
     expect(mock.issuedTokens).toHaveLength(1);
@@ -646,5 +669,194 @@ describe("Vercel Private Blob signed upload/read path (> 4.5 MB) and retained lo
     expect(dlRes.headers.get("cache-control")).toBe("private, no-store");
     const dlBytes = new Uint8Array(await dlRes.arrayBuffer());
     expect(dlBytes.length).toBe(5_000_000);
+  });
+
+  it("signs allowOverwrite:false so a pre-finalize credential cannot replace verified bytes, and supports finalize retry after upload", async () => {
+    process.env.PRIVATE_BLOB_READ_WRITE_TOKEN = TEST_PRIVATE_TOKEN;
+    const mock = createInMemoryPrivateBlobMock();
+    let failGetOnce = false;
+    const baseGet = mock.driver.get!;
+    mock.driver.get = (async (...args: Parameters<PrivateBlobDriver["get"]>) => {
+      if (failGetOnce) {
+        failGetOnce = false;
+        throw new Error("Transient Blob service 503");
+      }
+      return baseGet(...args);
+    }) as PrivateBlobDriver["get"];
+    setPrivateBlobDriverForTests(mock.driver);
+
+    const { user: alice } = await upsertGoogleUser({ sub: "g-alice-no-overwrite", email: "alice@example.com", emailVerified: true, name: "Alice" });
+    const aliceSess = await createSession(alice.id);
+
+    const validGlb = makeGlbOfSize(5_100_000, 0x77);
+    const assetId = assetIdFromHash(createHash("sha256").update(validGlb).digest("hex"));
+    const pathname = `private-assets/${alice.id}/${assetId}`;
+
+    const requestCred = () =>
+      presignedUploadRoute(
+        reqWithCookie("http://localhost/api/assets/upload", aliceSess.cookieValue, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            type: "blob.generate-presigned-url",
+            payload: {
+              pathname,
+              clientPayload: JSON.stringify({ kind: "model", assetId, mime: "model/gltf-binary", size: validGlb.length }),
+            },
+          }),
+        }),
+      );
+
+    // 1. Two pre-finalize credentials issued before upload lands (e.g., two racing tabs)
+    const [rCred1, rCred2] = await Promise.all([requestCred(), requestCred()]);
+    expect(rCred1.status).toBe(200);
+    expect(rCred2.status).toBe(200);
+    const cred1 = (await rCred1.json()) as { presignedUrlPayload: { params: Record<string, string> } };
+    const cred2 = (await rCred2.json()) as { presignedUrlPayload: { params: Record<string, string> } };
+    expect(cred1.presignedUrlPayload.params["vercel-blob-allow-overwrite"]).toBe("false");
+    expect(cred2.presignedUrlPayload.params["vercel-blob-allow-overwrite"]).toBe("false");
+
+    // 2. First upload succeeds into Private Blob
+    const put1 = mock.putWithPresignedPayload(pathname, cred1.presignedUrlPayload, validGlb, "model/gltf-binary");
+    expect(put1).toEqual({ ok: true });
+
+    // 3. Re-requesting an upload credential while unfinalized blob exists returns 409 upload_exists_unfinalized
+    const dupCred = await requestCred();
+    expect(dupCred.status).toBe(409);
+    expect(await dupCred.json()).toMatchObject({ error: "upload_exists_unfinalized" });
+
+    // 4. First finalize fails transiently (503) — MUST NOT delete the uploaded blob
+    failGetOnce = true;
+    const finFail = await finalizeUploadRoute(
+      reqWithCookie("http://localhost/api/assets/finalize", aliceSess.cookieValue, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ assetId, kind: "model", name: "Arch 5MB", mime: "model/gltf-binary" }),
+      }),
+    );
+    expect(finFail.status).toBe(503);
+    expect(mock.store.has(pathname)).toBe(true);
+
+    // 5. Retrying finalize after the successful upload verifies the existing blob and saves metadata
+    const finRetry = await finalizeUploadRoute(
+      reqWithCookie("http://localhost/api/assets/finalize", aliceSess.cookieValue, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ assetId, kind: "model", name: "Arch 5MB", mime: "model/gltf-binary" }),
+      }),
+    );
+    expect(finRetry.status).toBe(200);
+    expect(await finRetry.json()).toMatchObject({ existed: false, asset: { id: assetId, bytes: 5_100_000 } });
+
+    // 6. Replaying the still-unexpired pre-finalize cred2 CANNOT overwrite the verified bytes!
+    const poisonedBytes = makeGlbOfSize(5_100_000, 0x99);
+    const overwriteAttempt = mock.putWithPresignedPayload(pathname, cred2.presignedUrlPayload, poisonedBytes, "model/gltf-binary");
+    expect(overwriteAttempt).toMatchObject({ ok: false, status: 409 });
+    expect(mock.store.get(pathname)!.bytes[12]).toBe(0x77); // verified bytes completely intact
+
+    // 7. Retrying finalize again after commit is idempotent (returns existed: true)
+    const finIdempotent = await finalizeUploadRoute(
+      reqWithCookie("http://localhost/api/assets/finalize", aliceSess.cookieValue, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ assetId, kind: "model", name: "Arch 5MB", mime: "model/gltf-binary" }),
+      }),
+    );
+    expect(finIdempotent.status).toBe(200);
+    expect(await finIdempotent.json()).toMatchObject({ existed: true, asset: { id: assetId } });
+  });
+
+  it("browser uploadPrivateAssetBlob recovers via finalize retry after a prior upload succeeded (and cleans up stale corrupt blobs)", async () => {
+    process.env.PRIVATE_BLOB_READ_WRITE_TOKEN = TEST_PRIVATE_TOKEN;
+    const mock = createInMemoryPrivateBlobMock();
+    setPrivateBlobDriverForTests(mock.driver);
+    clearAssetClientState();
+    uploadPresignedMock.mockReset();
+
+    const { user: alice } = await upsertGoogleUser({ sub: "g-alice-client-retry", email: "alice@example.com", emailVerified: true, name: "Alice" });
+    const aliceSess = await createSession(alice.id);
+
+    const glb = makeGlbOfSize(64 * 1024, 0x42);
+    const assetId = assetIdFromHash(createHash("sha256").update(glb).digest("hex"));
+    const pathname = `private-assets/${alice.id}/${assetId}`;
+
+    // Pre-seed the Private Blob as if the previous browser attempt uploaded the GLB, then died before finalize
+    mock.store.set(pathname, { pathname, url: mock.toUrl(pathname), contentType: "model/gltf-binary", bytes: glb });
+
+    let transientFinalizeFailures = 1;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url === "/api/models") return new Response(JSON.stringify({ models: [] }), { status: 200 });
+      if (url === "/api/assets") {
+        return listAssetsRoute(reqWithCookie("http://localhost/api/assets", aliceSess.cookieValue));
+      }
+      if (url === "/api/assets/finalize") {
+        if (transientFinalizeFailures > 0) {
+          transientFinalizeFailures--;
+          return new Response(JSON.stringify({ error: "temporary_error", message: "Transient 503" }), { status: 503 });
+        }
+        return finalizeUploadRoute(
+          reqWithCookie("http://localhost/api/assets/finalize", aliceSess.cookieValue, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: typeof init?.body === "string" ? init.body : "",
+          }),
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    // Simulate uploadPresigned hitting 409 upload_exists_unfinalized from /api/assets/upload
+    uploadPresignedMock.mockRejectedValueOnce(new Error("Failed to retrieve the presigned URL"));
+
+    try {
+      const recovered = await uploadPrivateAssetBlob({
+        kind: "model",
+        name: "Recovered Model",
+        fileName: "recovered.glb",
+        mime: "model/gltf-binary",
+        thumb: null,
+        blob: new Blob([Buffer.from(glb)], { type: "model/gltf-binary" }),
+        bytes: glb,
+      });
+      expect(recovered.existed).toBe(false);
+      expect(recovered.asset).toMatchObject({ id: assetId, name: "Recovered Model", bytes: glb.length });
+      expect(transientFinalizeFailures).toBe(0); // automatically retried transient 503 finalize!
+
+      // Now test Case B: stale CORRUPT unfinalized blob occupies pathname -> finalize deletes it (400) -> client retries upload once and succeeds
+      const glb2 = makeGlbOfSize(48 * 1024, 0x51);
+      const assetId2 = assetIdFromHash(createHash("sha256").update(glb2).digest("hex"));
+      const pathname2 = `private-assets/${alice.id}/${assetId2}`;
+      mock.store.set(pathname2, {
+        pathname: pathname2,
+        url: mock.toUrl(pathname2),
+        contentType: "model/gltf-binary",
+        bytes: new TextEncoder().encode("corrupt partial upload"),
+      });
+
+      uploadPresignedMock
+        .mockRejectedValueOnce(new Error("Failed to retrieve the presigned URL")) // first attempt hits 409 upload_exists_unfinalized
+        .mockImplementationOnce(async (p: string) => {
+          // second attempt succeeds now that finalize deleted the corrupt object
+          expect(mock.store.has(p)).toBe(false);
+          mock.store.set(p, { pathname: p, url: mock.toUrl(p), contentType: "model/gltf-binary", bytes: glb2 });
+          return { url: mock.toUrl(p), pathname: p };
+        });
+
+      const cleaned = await uploadPrivateAssetBlob({
+        kind: "model",
+        name: "Cleaned Model",
+        fileName: "cleaned.glb",
+        mime: "model/gltf-binary",
+        thumb: null,
+        blob: new Blob([Buffer.from(glb2)], { type: "model/gltf-binary" }),
+        bytes: glb2,
+      });
+      expect(cleaned.existed).toBe(false);
+      expect(cleaned.asset).toMatchObject({ id: assetId2, name: "Cleaned Model", bytes: glb2.length });
+    } finally {
+      fetchSpy.mockRestore();
+      clearAssetClientState();
+    }
   });
 });

@@ -43,6 +43,9 @@ export async function POST(req: Request) {
     if (e instanceof WorkspaceError) {
       return NextResponse.json({ error: e.code, message: e.message }, { status: e.status, headers: noStoreHeaders });
     }
-    throw e;
+    return NextResponse.json(
+      { error: "temporary_error", message: "Temporary error verifying the uploaded file. Please retry finalize." },
+      { status: 503, headers: noStoreHeaders },
+    );
   }
 }

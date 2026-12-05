@@ -74,6 +74,10 @@ function toAuthUser(u: Pick<StoredUser, "id" | "email" | "name" | "avatarUrl" | 
   };
 }
 
+/** Transaction-scoped Postgres advisory lock key shared by admin bootstrap and role/status changes. */
+export const ADMIN_ROLE_LOCK_NS = 1886548852;
+export const ADMIN_ROLE_LOCK_KEY = 1;
+
 /**
  * Upsert a user from a verified Google OIDC identity and guarantee their zero-default credit account exists.
  * Returns `{ user, created, bootstrappedAdmin }`.
@@ -97,96 +101,93 @@ export async function upsertGoogleUser(
 
   if (hasDb()) {
     const sql = await db();
-    const existingRows = (await sql`
-      SELECT id, google_sub, email, name, avatar_url, role, status, created_at, last_login_at
-      FROM pd_users
-      WHERE google_sub = ${sub}
-    `) as {
-      id: string;
-      google_sub: string;
-      email: string;
-      name: string;
-      avatar_url: string | null;
-      role: UserRole;
-      status: UserStatus;
-      created_at: string;
-      last_login_at: string;
-    }[];
+    const candidateUserId = `u_${randomBytes(12).toString("hex")}`;
 
-    const adminCountRows = (await sql`
-      SELECT count(*)::int AS cnt FROM pd_users WHERE role = 'admin' AND status = 'active'
-    `) as { cnt: number }[];
-    const activeAdminCount = Number(adminCountRows[0]?.cnt ?? 0);
-
-    if (existingRows[0]) {
-      const existing = existingRows[0];
-      const shouldPromote = bootstrapMatch && activeAdminCount === 0 && existing.role !== "admin" && existing.status === "active";
-      const nextRole: UserRole = shouldPromote ? "admin" : existing.role;
-
-      await sql`
-        UPDATE pd_users
-        SET email = ${email},
+    // Single Neon transaction:
+    // 1. Acquire transaction advisory lock BEFORE counting active admins (fresh READ COMMITTED snapshot on statement 2).
+    // 2. Atomically upsert by `google_sub`, preserving `pd_users.role` on profile refresh unless bootstrapping with 0 active admins.
+    // 3. Ensure a zero-default credit account row exists for the resulting user.
+    const [, upsertedRows] = await sql.transaction((txn) => [
+      txn`SELECT pg_advisory_xact_lock(${ADMIN_ROLE_LOCK_NS}, ${ADMIN_ROLE_LOCK_KEY})`,
+      txn`
+        WITH admin_check AS (
+          SELECT count(*)::int AS active_admins
+          FROM pd_users
+          WHERE role = 'admin' AND status = 'active'
+        )
+        INSERT INTO pd_users (
+          id, google_sub, email, email_verified, name, avatar_url,
+          role, status, workspace_seeded, created_at, updated_at, last_login_at
+        )
+        SELECT
+          ${candidateUserId}, ${sub}, ${email}, true, ${displayName}, ${avatarUrl},
+          CASE WHEN ${bootstrapMatch}::boolean AND a.active_admins = 0 THEN 'admin' ELSE 'planner' END,
+          'active', false, ${now}, ${now}, ${now}
+        FROM admin_check a
+        ON CONFLICT (google_sub) DO UPDATE
+        SET email = EXCLUDED.email,
             email_verified = true,
-            name = ${displayName},
-            avatar_url = ${avatarUrl},
-            role = ${nextRole},
-            updated_at = ${now},
-            last_login_at = ${now}
-        WHERE id = ${existing.id}
-      `;
-      await sql`
+            name = EXCLUDED.name,
+            avatar_url = EXCLUDED.avatar_url,
+            role = CASE
+              WHEN ${bootstrapMatch}::boolean
+                AND (SELECT active_admins FROM admin_check) = 0
+                AND pd_users.status = 'active'
+              THEN 'admin'
+              ELSE pd_users.role
+            END,
+            updated_at = EXCLUDED.updated_at,
+            last_login_at = EXCLUDED.last_login_at
+        RETURNING
+          id, email, name, avatar_url, role, status, created_at, last_login_at,
+          (xmax::text = '0') AS created,
+          (
+            ${bootstrapMatch}::boolean
+            AND (SELECT active_admins FROM admin_check) = 0
+            AND role = 'admin'
+            AND status = 'active'
+          ) AS bootstrapped_admin
+      `,
+      txn`
         INSERT INTO pd_credit_accounts (user_id, allowance, reserved, used, updated_at)
-        VALUES (${existing.id}, 0, 0, 0, ${now})
+        SELECT id, 0, 0, 0, ${now}
+        FROM pd_users
+        WHERE google_sub = ${sub}
         ON CONFLICT (user_id) DO NOTHING
-      `;
+      `,
+    ]);
 
-      return {
-        created: false,
-        bootstrappedAdmin: shouldPromote,
-        user: {
-          id: existing.id,
-          email,
-          name: displayName,
-          avatarUrl,
-          role: nextRole,
-          status: existing.status,
-          createdAt: Number(existing.created_at),
-          lastLoginAt: now,
-        },
-      };
+    const row = (
+      upsertedRows as {
+        id: string;
+        email: string;
+        name: string;
+        avatar_url: string | null;
+        role: UserRole;
+        status: UserStatus;
+        created_at: string;
+        last_login_at: string;
+        created: boolean;
+        bootstrapped_admin: boolean;
+      }[]
+    )[0];
+
+    if (!row) {
+      throw new UserAccessError("Could not persist Google user account.", "invalid_identity", 500);
     }
 
-    const userId = `u_${randomBytes(12).toString("hex")}`;
-    const role: UserRole = bootstrapMatch && activeAdminCount === 0 ? "admin" : "planner";
-
-    await sql`
-      INSERT INTO pd_users (
-        id, google_sub, email, email_verified, name, avatar_url,
-        role, status, workspace_seeded, created_at, updated_at, last_login_at
-      )
-      VALUES (
-        ${userId}, ${sub}, ${email}, true, ${displayName}, ${avatarUrl},
-        ${role}, 'active', false, ${now}, ${now}, ${now}
-      )
-    `;
-    await sql`
-      INSERT INTO pd_credit_accounts (user_id, allowance, reserved, used, updated_at)
-      VALUES (${userId}, 0, 0, 0, ${now})
-      ON CONFLICT (user_id) DO NOTHING
-    `;
-
     return {
-      created: true,
-      bootstrappedAdmin: role === "admin",
+      created: Boolean(row.created),
+      bootstrappedAdmin: Boolean(row.bootstrapped_admin),
       user: {
-        id: userId,
-        email,
-        name: displayName,
-        avatarUrl,
-        role,
-        status: "active",
-        createdAt: now,
-        lastLoginAt: now,
+        id: row.id,
+        email: row.email,
+        name: row.name,
+        avatarUrl: row.avatar_url,
+        role: row.role,
+        status: row.status,
+        createdAt: Number(row.created_at),
+        lastLoginAt: Number(row.last_login_at),
       },
     };
   }
@@ -377,61 +378,79 @@ export async function updateUserAccess(input: {
 
   if (hasDb()) {
     const sql = await db();
-    // Atomic single-statement guard against locking out the last active admin
-    const rows = (await sql`
-      WITH target AS (
-        SELECT id, role, status
-        FROM pd_users
-        WHERE id = ${targetUserId}
-        FOR UPDATE
-      ),
-      active_admins AS (
-        SELECT count(*)::int AS cnt
-        FROM pd_users
-        WHERE role = 'admin' AND status = 'active'
-      ),
-      updated AS (
-        UPDATE pd_users u
-        SET role = COALESCE(${role ?? null}, u.role),
-            status = COALESCE(${status ?? null}, u.status),
-            updated_at = ${now}
-        FROM target t, active_admins a
-        WHERE u.id = t.id
-          AND NOT (
-            t.role = 'admin'
-            AND t.status = 'active'
-            AND (COALESCE(${role ?? null}, t.role) <> 'admin' OR COALESCE(${status ?? null}, t.status) <> 'active')
-            AND a.cnt <= 1
-          )
-        RETURNING u.id, u.email, u.name, u.avatar_url, u.role, u.status, u.created_at, u.last_login_at
-      )
-      SELECT
-        (SELECT count(*)::int FROM target) AS target_exists,
-        u.id, u.email, u.name, u.avatar_url, u.role, u.status, u.created_at, u.last_login_at
-      FROM (SELECT 1) AS dummy
-      LEFT JOIN updated u ON true
-    `) as {
-      target_exists: number;
-      id: string | null;
-      email: string | null;
-      name: string | null;
-      avatar_url: string | null;
-      role: UserRole | null;
-      status: UserStatus | null;
-      created_at: string | null;
-      last_login_at: string | null;
-    }[];
+    // Single Neon transaction:
+    // 1. Acquire transaction advisory lock BEFORE counting active admins (serializes concurrent demotions & admin bootstrap).
+    // 2. Enforce last-admin lockout protection against the fresh post-lock count and update target atomically.
+    // 3. When suspending, revoke active sessions in the same transaction only if the user is now suspended.
+    const [, rows] = await sql.transaction((txn) => [
+      txn`SELECT pg_advisory_xact_lock(${ADMIN_ROLE_LOCK_NS}, ${ADMIN_ROLE_LOCK_KEY})`,
+      txn`
+        WITH target AS (
+          SELECT id, role, status
+          FROM pd_users
+          WHERE id = ${targetUserId}
+          FOR UPDATE
+        ),
+        active_admins AS (
+          SELECT count(*)::int AS cnt
+          FROM pd_users
+          WHERE role = 'admin' AND status = 'active'
+        ),
+        updated AS (
+          UPDATE pd_users u
+          SET role = COALESCE(${role ?? null}::text, u.role),
+              status = COALESCE(${status ?? null}::text, u.status),
+              updated_at = ${now}
+          FROM target t, active_admins a
+          WHERE u.id = t.id
+            AND NOT (
+              t.role = 'admin'
+              AND t.status = 'active'
+              AND (COALESCE(${role ?? null}::text, t.role) <> 'admin' OR COALESCE(${status ?? null}::text, t.status) <> 'active')
+              AND a.cnt <= 1
+            )
+          RETURNING u.id, u.email, u.name, u.avatar_url, u.role, u.status, u.created_at, u.last_login_at
+        )
+        SELECT
+          (SELECT count(*)::int FROM target) AS target_exists,
+          u.id, u.email, u.name, u.avatar_url, u.role, u.status, u.created_at, u.last_login_at
+        FROM (SELECT 1) AS dummy
+        LEFT JOIN updated u ON true
+      `,
+      ...(status === "suspended"
+        ? [
+            txn`
+              UPDATE pd_sessions
+              SET revoked_at = ${now}
+              WHERE user_id = ${targetUserId}
+                AND revoked_at IS NULL
+                AND EXISTS (
+                  SELECT 1 FROM pd_users WHERE id = ${targetUserId} AND status = 'suspended'
+                )
+            `,
+          ]
+        : []),
+    ]);
 
-    const row = rows[0];
+    const row = (
+      rows as {
+        target_exists: number;
+        id: string | null;
+        email: string | null;
+        name: string | null;
+        avatar_url: string | null;
+        role: UserRole | null;
+        status: UserStatus | null;
+        created_at: string | null;
+        last_login_at: string | null;
+      }[]
+    )[0];
+
     if (!row || Number(row.target_exists) === 0) {
       throw new UserAccessError("User not found.", "not_found", 404);
     }
     if (!row.id) {
       throw new UserAccessError("Cannot demote or suspend the last active admin.", "last_admin", 409);
-    }
-
-    if (row.status === "suspended") {
-      await revokeAllUserSessions(row.id);
     }
 
     return {

@@ -7,10 +7,19 @@ import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
  * Neon's HTTP driver opens no connection pool, so each query is one short HTTPS call.
  */
 
-export const hasDb = () => !!process.env.DATABASE_URL;
+let testDbOverride: NeonQueryFunction<false, false> | null = null;
+
+export const hasDb = () => !!testDbOverride || !!process.env.DATABASE_URL;
 
 let ready: Promise<NeonQueryFunction<false, false>> | null = null;
 let readyUrl: string | undefined;
+
+/** Test-only hook to exercise Neon transaction/SQL logic in Vitest without live database network calls. */
+export function setDbForTests(mock: NeonQueryFunction<false, false> | null) {
+  testDbOverride = mock;
+  ready = null;
+  readyUrl = undefined;
+}
 
 /**
  * The query function, after making sure the app's tables exist. Tables start with pd_ so they sit beside others.
@@ -18,6 +27,7 @@ let readyUrl: string | undefined;
  * build's minifier drops the brackets and the query fails.
  */
 export function db(): Promise<NeonQueryFunction<false, false>> {
+  if (testDbOverride) return Promise.resolve(testDbOverride);
   const url = process.env.DATABASE_URL!;
   if (readyUrl !== url) {
     ready = null;

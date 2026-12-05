@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { ASSET_ID_RE, MODEL_MAX_BYTES, PHOTO_MAX_BYTES, PHOTO_TYPE_RE, type AssetKind } from "@/lib/assets";
 import { noStoreHeaders, requireApiUser } from "@/lib/auth/guards";
-import { createPrivateSignedUpload, hasPrivateBlob } from "@/lib/server/files";
+import { createPrivateSignedUpload, hasPrivateBlob, privateBlobExists } from "@/lib/server/files";
 import { getAssetForUser, privateAssetPath } from "@/lib/workspace-server";
 
 interface UploadHandshakeBody {
@@ -32,7 +32,9 @@ const bad = (error: string, message: string, status: number) =>
  * - Authenticated active session + same-origin check via `requireApiUser`.
  * - Pathname is strictly pinned to `private-assets/<authenticatedUserId>/<assetId>` (no wildcards, no cross-user paths).
  * - Content type and `maximumSizeInBytes` are strictly bounded per asset kind (50 MB GLB / 8 MB photo) and declared size.
- * - Already-finalized assets return `409` so verified objects cannot be overwritten.
+ * - `allowOverwrite` is strictly `false` so a pre-finalize credential can never replace already-uploaded or verified bytes.
+ * - Already-finalized assets return `409` (`already_exists`); already-uploaded unfinalized blobs return `409`
+ *   (`upload_exists_unfinalized`) so callers verify via `/api/assets/finalize` instead of overwriting.
  * - Metadata is NOT persisted here; the client must call `POST /api/assets/finalize` after upload so the server
  *   verifies the actual Private Blob bytes (size, magic header, SHA-256 hash) before recording `pd_assets`.
  */
@@ -113,16 +115,26 @@ export async function POST(req: Request) {
     normalizedMime = rawMime;
   }
 
-  // Never allow overwriting an already verified asset row
+  // Never issue an upload credential for an already verified asset row
   const existing = await getAssetForUser(auth.user.id, assetId);
   if (existing) {
     return bad("already_exists", "This asset is already saved in your library.", 409);
   }
 
+  // If the object is already present in Private Blob (e.g. upload succeeded and finalize needs retry),
+  // refuse to issue a new upload credential and direct the caller to verify via /api/assets/finalize.
+  if (await privateBlobExists(auth.user.id, expectedPath)) {
+    return bad(
+      "upload_exists_unfinalized",
+      "This file is already uploaded in private storage. Complete verification via /api/assets/finalize.",
+      409,
+    );
+  }
+
+  // Always signed with `allowOverwrite: false` so a pre-finalize credential can never replace verified bytes.
   const signed = await createPrivateSignedUpload(auth.user.id, expectedPath, {
     allowedContentTypes: [normalizedMime],
     maximumSizeInBytes: Math.min(size, maxBytes),
-    allowOverwrite: true,
   });
 
   return NextResponse.json(

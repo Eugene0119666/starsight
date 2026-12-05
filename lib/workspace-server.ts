@@ -412,24 +412,35 @@ export async function saveAssetForUser(
     builtIn: false,
   };
 
-  await insertAssetMetadata(userId, asset, storageKey);
-  return { asset, existed: false };
+  return insertAssetMetadata(userId, asset, storageKey);
 }
 
-async function insertAssetMetadata(userId: string, asset: Asset, storageKey: string): Promise<void> {
+async function insertAssetMetadata(
+  userId: string,
+  asset: Asset,
+  storageKey: string,
+): Promise<{ asset: Asset; existed: boolean }> {
   if (hasDb()) {
     const sql = await db();
-    await sql`
+    const inserted = (await sql`
       INSERT INTO pd_assets (owner_user_id, id, kind, name, mime, bytes, thumb, storage_key, created_at, updated_at)
       VALUES (${userId}, ${asset.id}, ${asset.kind}, ${asset.name}, ${asset.mime}, ${asset.bytes}, ${asset.thumb}, ${storageKey}, ${asset.createdAt}, ${asset.createdAt})
       ON CONFLICT (owner_user_id, id) DO NOTHING
-    `;
-  } else {
-    await withLocalState((s) => {
-      const stored: StoredAsset = { ...asset, ownerUserId: userId, storageKey, updatedAt: asset.createdAt };
-      (s.assets[userId] ??= {})[asset.id] = stored;
-    });
+      RETURNING id
+    `) as { id: string }[];
+    if (inserted.length === 0) {
+      const existing = await getAssetForUser(userId, asset.id);
+      if (existing) return { asset: existing.asset, existed: true };
+    }
+    return { asset, existed: false };
   }
+  return withLocalState((s) => {
+    const existing = s.assets[userId]?.[asset.id];
+    if (existing) return { asset: toPublicAssetDto(existing), existed: true };
+    const stored: StoredAsset = { ...asset, ownerUserId: userId, storageKey, updatedAt: asset.createdAt };
+    (s.assets[userId] ??= {})[asset.id] = stored;
+    return { asset, existed: false };
+  });
 }
 
 /** Check magic header bytes for PNG, JPEG, or WebP photos. */
@@ -577,8 +588,7 @@ export async function finalizePrivateBlobAssetForUser(
     builtIn: false,
   };
 
-  await insertAssetMetadata(userId, asset, storageKey);
-  return { asset, existed: false };
+  return insertAssetMetadata(userId, asset, storageKey);
 }
 
 /**

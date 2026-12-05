@@ -195,7 +195,7 @@ function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([bytes], { type: mime });
 }
 
-async function uploadPrivateAssetBlob(input: {
+export async function uploadPrivateAssetBlob(input: {
   kind: AssetKind;
   name: string;
   fileName: string;
@@ -219,8 +219,9 @@ async function uploadPrivateAssetBlob(input: {
   if (uploadMode === "presigned" && ownerPrefix) {
     const pathname = `${ownerPrefix}/${assetId}`;
     const { uploadPresigned } = await import("@vercel/blob/client");
-    try {
-      await uploadPresigned(pathname, input.blob, {
+
+    const runPresignedUpload = () =>
+      uploadPresigned(pathname, input.blob, {
         access: "private",
         handleUploadUrl: "/api/assets/upload",
         clientPayload: JSON.stringify({
@@ -232,30 +233,89 @@ async function uploadPrivateAssetBlob(input: {
         contentType: normalizedMime,
         multipart: input.bytes.length > MULTIPART_THRESHOLD_BYTES,
       });
+
+    const tryFinalize = async (): Promise<
+      | { ok: true; data: { asset: Asset; existed: boolean } }
+      | { ok: false; status: number; code?: string; message: string; transient: boolean }
+    > => {
+      try {
+        const fin = await fetch("/api/assets/finalize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            assetId,
+            kind: input.kind,
+            name: input.name,
+            mime: normalizedMime,
+            thumb: input.thumb,
+          }),
+        });
+        if (fin.ok) {
+          return { ok: true, data: (await fin.json()) as { asset: Asset; existed: boolean } };
+        }
+        const b = (await fin.json().catch(() => null)) as { error?: string; message?: string } | null;
+        return {
+          ok: false,
+          status: fin.status,
+          code: b?.error,
+          message: b?.message ?? "Could not verify the uploaded asset.",
+          transient: fin.status >= 500 || fin.status === 429,
+        };
+      } catch {
+        return {
+          ok: false,
+          status: 0,
+          message: "Could not reach the server to verify the uploaded asset.",
+          transient: true,
+        };
+      }
+    };
+
+    const finalizeWithRetry = async () => {
+      const first = await tryFinalize();
+      if (first.ok || !first.transient) return first;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return tryFinalize();
+    };
+
+    let uploadedNow = false;
+    let uploadErr: unknown = null;
+    try {
+      await runPresignedUpload();
+      uploadedNow = true;
     } catch (e) {
-      // Refresh once in case another tab/device already finalized this exact SHA-256 asset (409 already_exists)
-      await loadAssets(true);
-      const existing = snap.uploads.find((x) => x.id === assetId);
-      if (existing) return { asset: existing, existed: true };
-      throw new AssetError(e instanceof Error ? e.message : "Could not upload that asset to private storage.");
+      uploadErr = e;
     }
 
-    const fin = await fetch("/api/assets/finalize", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        assetId,
-        kind: input.kind,
-        name: input.name,
-        mime: normalizedMime,
-        thumb: input.thumb,
-      }),
-    });
-    if (!fin.ok) {
-      const b = (await fin.json().catch(() => null)) as { message?: string } | null;
-      throw new AssetError(b?.message ?? "Could not verify the uploaded asset.");
+    if (!uploadedNow) {
+      // With `allowOverwrite: false`, upload fails with 409/conflict if the blob was already uploaded
+      // (previous upload succeeded before finalize failed, concurrent upload won, or already finalized).
+      // Retry verification directly via /api/assets/finalize so finalize recovery works without overwrite.
+      const recovered = await finalizeWithRetry();
+      if (recovered.ok) return recovered.data;
+
+      // If an unfinalized corrupt/mismatched blob occupied the pathname, finalize just deleted it (400/413);
+      // perform one clean upload + finalize retry now that the path is clear.
+      if (recovered.status === 400 || recovered.status === 413) {
+        try {
+          await runPresignedUpload();
+        } catch (retryErr) {
+          throw new AssetError(retryErr instanceof Error ? retryErr.message : "Could not upload that asset to private storage.");
+        }
+        const finalRetry = await finalizeWithRetry();
+        if (finalRetry.ok) return finalRetry.data;
+        throw new AssetError(finalRetry.message);
+      }
+
+      if (recovered.status === 404) {
+        throw new AssetError(uploadErr instanceof Error ? uploadErr.message : "Could not upload that asset to private storage.");
+      }
+      throw new AssetError(recovered.message);
     }
-    return (await fin.json()) as { asset: Asset; existed: boolean };
+
+    const finalized = await finalizeWithRetry();
+    if (finalized.ok) return finalized.data;
+    throw new AssetError(finalized.message);
   }
 
   const form = new FormData();
@@ -319,8 +379,8 @@ export async function addFile(file: File): Promise<{ asset: Asset; dataUrl: stri
     blob,
     bytes,
   });
-  if (!result.existed) {
-    emit({ uploads: [result.asset, ...snap.uploads.filter((x) => x.id !== result.asset.id)] });
+  if (!snap.uploads.some((x) => x.id === result.asset.id)) {
+    emit({ uploads: [result.asset, ...snap.uploads] });
   }
   return { asset: result.asset, dataUrl, existed: result.existed };
 }

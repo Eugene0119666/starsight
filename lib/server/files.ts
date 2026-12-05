@@ -199,9 +199,21 @@ export async function openPrivateBlobStream(
 ): Promise<{ stream: ReadableStream<Uint8Array>; size: number; contentType: string } | null> {
   assertPrivateOwnerPath(ownerUserId, p);
   if (!hasPrivateBlob()) return null;
-  const res = await privateBlobDriver
-    .get(p, { access: "private", token: process.env.PRIVATE_BLOB_READ_WRITE_TOKEN, useCache: false })
-    .catch(() => null);
+  let res: Awaited<ReturnType<typeof get>>;
+  try {
+    res = await privateBlobDriver.get(p, {
+      access: "private",
+      token: process.env.PRIVATE_BLOB_READ_WRITE_TOKEN,
+      useCache: false,
+    });
+  } catch (e) {
+    const name = e instanceof Error ? e.name : "";
+    const msg = e instanceof Error ? e.message : "";
+    if (name === "BlobNotFoundError" || /does not exist|not found/i.test(msg)) {
+      return null;
+    }
+    throw e;
+  }
   if (!res || res.statusCode !== 200 || !res.stream) return null;
   return {
     stream: res.stream,
@@ -258,7 +270,12 @@ export function extractPresignedUrlPayload(presignedUrl: string): PresignedUrlPa
 
 /**
  * Issue a narrowly scoped private signed upload payload for ONE exact owner-scoped pathname,
- * restricted strictly to `put`, bounded by `maximumSizeInBytes`, `allowedContentTypes`, and short TTL.
+ * restricted strictly to `put`, bounded by `maximumSizeInBytes`, `allowedContentTypes`, `allowOverwrite: false`,
+ * and short TTL.
+ *
+ * `allowOverwrite` is always `false` so a pre-finalize upload credential can never overwrite already-uploaded
+ * or already-verified bytes at `pathname`.
+ *
  * Used with `@vercel/blob/client`'s `uploadPresigned()` so large GLBs (> 4.5 MB) upload directly to
  * Vercel Private Blob without hitting the Vercel function request body limit.
  */
@@ -268,7 +285,6 @@ export async function createPrivateSignedUpload(
   opts: {
     allowedContentTypes: string[];
     maximumSizeInBytes: number;
-    allowOverwrite?: boolean;
     ttlMs?: number;
   },
 ): Promise<{ presignedUrl: string; presignedUrlPayload: PresignedUrlPayload; validUntil: number }> {
@@ -278,7 +294,6 @@ export async function createPrivateSignedUpload(
   }
   const ttl = Math.min(MAX_UPLOAD_TTL_MS, Math.max(30_000, opts.ttlMs ?? DEFAULT_UPLOAD_TTL_MS));
   const validUntil = Date.now() + ttl;
-  const allowOverwrite = opts.allowOverwrite ?? false;
 
   const signedToken = await privateBlobDriver.issueSignedToken({
     token: process.env.PRIVATE_BLOB_READ_WRITE_TOKEN,
@@ -297,7 +312,7 @@ export async function createPrivateSignedUpload(
     allowedContentTypes: opts.allowedContentTypes,
     maximumSizeInBytes: opts.maximumSizeInBytes,
     addRandomSuffix: false,
-    allowOverwrite,
+    allowOverwrite: false,
   });
 
   return {
