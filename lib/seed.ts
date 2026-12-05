@@ -62,7 +62,7 @@ function weddingCatalogue(): Item[] {
     ...weddingProps,
   ];
   return models.map(({ slug, ...entry }) => item({
-    ...entry, id: `it-${slug}`, modelUrl: `/models/${slug}.glb`, vendor: "Studio Bunga",
+    ...entry, id: `it-${slug}`, modelUrl: `/models/${slug}.glb`, vendor: "StarSight catalogue",
   }));
 }
 

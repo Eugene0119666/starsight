@@ -22,6 +22,8 @@ export interface StoredUser {
   role: UserRole;
   status: UserStatus;
   workspaceSeeded: boolean;
+  /** Planner's business name, asked once after first sign-in (null until set). */
+  studioName?: string | null;
   createdAt: number;
   updatedAt: number;
   lastLoginAt: number;

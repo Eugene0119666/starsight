@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { noStoreHeaders, requireApiUser } from "@/lib/auth/guards";
+import { getStudioName } from "@/lib/auth/profile";
 import { hasDb } from "@/lib/server/db";
 import {
   MAX_BODY_BYTES,
@@ -7,6 +8,7 @@ import {
   canUserWriteShare,
   deleteShareForUser,
   getShare,
+  getShareOwner,
   isEventPayload,
   missingModels,
   modelUpload,
@@ -32,7 +34,9 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ slug: stri
   const { slug } = await ctx.params;
   const snap = SLUG_RE.test(slug) ? await getShare(slug) : null;
   if (!snap) return NextResponse.json({ error: "not_found" }, { status: 404, headers: noStoreHeaders });
-  return NextResponse.json(snap, { headers: noStoreHeaders });
+  const owner = await getShareOwner(slug);
+  const studio = owner?.ownerUserId ? await getStudioName(owner.ownerUserId) : null;
+  return NextResponse.json(studio ? { ...snap, studio } : snap, { headers: noStoreHeaders });
 }
 
 /** PUT: authenticated planner publishes or updates their own proposal, incrementing its published revision. */

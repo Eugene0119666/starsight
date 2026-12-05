@@ -5,7 +5,7 @@ import { ShieldCheck, Sparkles, TriangleAlert } from "lucide-react";
 import { isGoogleOAuthConfigured } from "@/lib/auth/google";
 import { getServerSession } from "@/lib/auth/guards";
 import { safeNextPath } from "@/lib/server/origin";
-import { BRAND, STUDIO } from "@/lib/styles";
+import { BRAND } from "@/lib/styles";
 
 export const metadata: Metadata = {
   title: "Sign in",
@@ -56,7 +56,7 @@ export default async function LoginPage({
           <div className="text-[11px] font-semibold tracking-[0.16em] text-forest">PASSWORDLESS SIGN-IN</div>
           <h1 className="mt-1.5 text-2xl font-bold tracking-tight">Sign in to {BRAND}</h1>
           <p className="mt-1.5 text-sm leading-relaxed text-muted">
-            Sign up or sign in with your verified Google account to manage event spaces, vendor items, private 3D assets, and client links for {STUDIO}.
+            Sign up or sign in with your verified Google account to manage event spaces, vendor items, private 3D assets, and client links.
           </p>
 
           {errorMessage && (

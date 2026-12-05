@@ -42,12 +42,12 @@ export function AdminHi3dClient() {
 
   return (
     <>
-      <TopBar crumbs={[{ label: "Workspace", href: "/" }, { label: "Admin" }, { label: "Hi3D Connection" }]} badge="Admin" />
+      <TopBar crumbs={[{ label: "Admin console", href: "/admin/users" }, { label: "Connections" }]} badge="Admin" />
       <main className="mx-auto max-w-6xl px-6 py-8 lg:px-10">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="flex items-center gap-2.5 text-3xl font-bold tracking-tight">
-              <Shield className="h-7 w-7 text-forest" /> Admin · Hi3D Integration
+              <Shield className="h-7 w-7 text-forest" /> Connections · Hi3D
             </h1>
             <p className="mt-1 max-w-2xl text-muted">
               Admin-only Hi3D MCP OAuth controls, provider account balance, and reconciliation for ambiguous or failed generation submissions.

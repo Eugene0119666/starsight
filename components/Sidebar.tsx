@@ -10,14 +10,14 @@ import {
   FolderOpen,
   LayoutGrid,
   LogOut,
-  Package,
-  Shield,
+  Pencil,
+  PlugZap,
   Sparkles,
   Users,
   Wallet,
 } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
-import { BRAND, STUDIO } from "@/lib/styles";
+import { BRAND } from "@/lib/styles";
 
 const nav = [
   { href: "/", label: "Overview", icon: LayoutGrid, match: (p: string) => p === "/" },
@@ -28,9 +28,10 @@ const nav = [
   { href: "/billing", label: "Plans & credits", icon: CreditCard, match: (p: string) => p.startsWith("/billing") },
 ];
 
+/** Admins run the platform, not events: users and their credits, and the Hi3D connection. */
 const adminNav = [
-  { href: "/admin/users", label: "Users & Quotas", icon: Users, match: (p: string) => p.startsWith("/admin/users") },
-  { href: "/admin/hi3d", label: "Hi3D Connection", icon: Shield, match: (p: string) => p.startsWith("/admin/hi3d") },
+  { href: "/admin/users", label: "Users & credits", icon: Users, match: (p: string) => p.startsWith("/admin/users") },
+  { href: "/admin/hi3d", label: "Connections", icon: PlugZap, match: (p: string) => p.startsWith("/admin/hi3d") },
 ];
 
 export function Logo() {
@@ -47,25 +48,41 @@ export function Logo() {
   );
 }
 
-export function Sidebar() {
+export function Sidebar({ admin = false }: { admin?: boolean }) {
   const path = usePathname();
-  const { user, credits, signOut } = useAuth();
+  const { user, studio, credits, signOut } = useAuth();
   const initial = (user.name || user.email || "P").slice(0, 1).toUpperCase();
+  const studioName = studio || user.name || "Your studio";
+  const items = admin ? adminNav : nav;
 
   return (
     <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-line bg-panel px-4 py-5 md:flex">
       <Logo />
-      <div className="mt-6 flex items-center gap-3 rounded-2xl border border-line bg-card px-3 py-3">
-        <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-sage-soft text-sm font-bold text-forest">S</span>
-        <div className="min-w-0 leading-tight">
-          <div className="truncate text-sm font-semibold">{STUDIO}</div>
-          <div className="text-xs text-muted">{user.role === "admin" ? "Admin access" : "Planner workspace"}</div>
+      {admin ? (
+        <div className="mt-6 rounded-2xl border border-line bg-card px-3 py-3 leading-tight">
+          <div className="text-sm font-semibold">Admin console</div>
+          <div className="text-xs text-muted">Users, credits and connections</div>
         </div>
-      </div>
+      ) : (
+        <Link
+          href="/welcome?next=%2F"
+          title="Change studio name"
+          className="group mt-6 flex items-center gap-3 rounded-2xl border border-line bg-card px-3 py-3 hover:border-sage/50"
+        >
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sage-soft text-sm font-bold text-forest">
+            {studioName.slice(0, 1).toUpperCase()}
+          </span>
+          <div className="min-w-0 flex-1 leading-tight">
+            <div className="truncate text-sm font-semibold">{studioName}</div>
+            <div className="text-xs text-muted">Planner workspace</div>
+          </div>
+          <Pencil className="h-3.5 w-3.5 shrink-0 text-muted opacity-0 transition group-hover:opacity-100" />
+        </Link>
+      )}
 
-      <div className="mt-7 px-2 text-[11px] font-semibold tracking-[0.14em] text-muted">WORKSPACE</div>
+      <div className="mt-7 px-2 text-[11px] font-semibold tracking-[0.14em] text-muted">{admin ? "ADMIN" : "WORKSPACE"}</div>
       <nav className="mt-2 flex flex-col gap-1">
-        {nav.map(({ href, label, icon: Icon, match }) => {
+        {items.map(({ href, label, icon: Icon, match }) => {
           const active = match(path);
           return (
             <Link
@@ -80,7 +97,7 @@ export function Sidebar() {
                 <Icon className="h-4 w-4" strokeWidth={1.8} />
                 {label}
               </span>
-              {href === "/credits" && (
+              {!admin && href === "/credits" && (
                 <span className="rounded-md bg-canvas px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-forest">
                   {credits.available}
                 </span>
@@ -90,34 +107,13 @@ export function Sidebar() {
         })}
       </nav>
 
-      {user.role === "admin" && (
-        <>
-          <div className="mt-6 px-2 text-[11px] font-semibold tracking-[0.14em] text-muted">ADMIN</div>
-          <nav className="mt-2 flex flex-col gap-1">
-            {adminNav.map(({ href, label, icon: Icon, match }) => {
-              const active = match(path);
-              return (
-                <Link
-                  key={href}
-                  href={href}
-                  className={`flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm transition ${
-                    active ? "border border-sage/60 bg-sage-soft font-semibold text-ink" : "border border-transparent text-ink/80 hover:bg-sage-tint"
-                  }`}
-                >
-                  <Icon className="h-4 w-4" strokeWidth={1.8} />
-                  {label}
-                </Link>
-              );
-            })}
-          </nav>
-        </>
-      )}
-
       <div className="mt-auto">
-        <Link href="/events/nurul-hakim?step=layout" className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-ink/80 hover:bg-sage-tint">
-          <CircleHelp className="h-4 w-4" strokeWidth={1.8} />
-          Example venue
-        </Link>
+        {!admin && (
+          <Link href="/events/nurul-hakim?step=layout" className="flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-ink/80 hover:bg-sage-tint">
+            <CircleHelp className="h-4 w-4" strokeWidth={1.8} />
+            Example venue
+          </Link>
+        )}
         <div className="mt-3 border-t border-line px-1 pt-4">
           <div className="flex items-center gap-2.5">
             {user.avatarUrl ? (
@@ -147,10 +143,10 @@ export function Sidebar() {
 }
 
 /** Small top bar for phones, where the sidebar is hidden. */
-export function MobileNav() {
+export function MobileNav({ admin = false }: { admin?: boolean }) {
   const path = usePathname();
-  const { user, signOut } = useAuth();
-  const items = user.role === "admin" ? [...nav, ...adminNav] : nav;
+  const { signOut } = useAuth();
+  const items = admin ? adminNav : nav;
 
   return (
     <div className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-line bg-panel/95 px-4 py-3 backdrop-blur md:hidden">
