@@ -1,9 +1,20 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { FLOWER_GARDEN, VILLAGE_HALL, cleanPieces, gardenLayout, kitOf, kitParts, piecesKit, piecesSpace, type HallKit, type VenuePieces } from "@/lib/venue-kit";
 import { checkPieces, piecesSummary, readPiecesPrevious } from "@/lib/vision-pieces";
 import { readVisionRequest } from "@/lib/vision-scene";
+
+// The routes need a signed-in planner; this stands in for the session check (tests/auth-roles covers the real one).
+const auth = vi.hoisted(() => ({ signedIn: true }));
+vi.mock("@/lib/auth/guards", () => ({
+  noStoreHeaders: { "Cache-Control": "no-store" },
+  requireApiAdmin: async () => ({ ok: false, response: Response.json({ error: "forbidden" }, { status: 403 }) }),
+  requireApiUser: async () =>
+    auth.signedIn
+      ? { ok: true, user: { id: "u_test", role: "planner" }, sessionId: "s_test" }
+      : { ok: false, response: Response.json({ error: "unauthenticated", message: "Sign in first." }, { status: 401 }) },
+}));
 
 const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 const sizes = { widthCm: 840, depthCm: 1450, heightCm: 368 };
@@ -186,6 +197,16 @@ describe("POST /api/vision/pieces", () => {
   it("refuses a call from another site", async () => {
     process.env.ANTHROPIC_API_KEY = "test-key";
     expect((await call("https://elsewhere.example")).status).toBe(403);
+  });
+
+  it("refuses a visitor who is not signed in, before any paid call", async () => {
+    process.env.ANTHROPIC_API_KEY = "test-key";
+    auth.signedIn = false;
+    try {
+      expect((await call()).status).toBe(401);
+    } finally {
+      auth.signedIn = true;
+    }
   });
 
   it("asks for the pieces schema with the photo and returns the cleaned pieces and the cost", async () => {

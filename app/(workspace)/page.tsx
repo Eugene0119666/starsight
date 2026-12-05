@@ -88,6 +88,10 @@ export default function OverviewPage() {
           {recent.length ? <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{recent.map((event) => <EventCard key={event.id} e={event} />)}</div>
             : <p className="rounded-2xl border border-line p-4 text-sm text-muted">New events will appear here.</p>}
         </section>
+
+        <p className="mt-10 text-xs text-muted">
+          Private synced workspace: your draft events, items and uploaded assets stay private to your account across devices until you publish a client link.
+        </p>
       </main>
     </>
   );

@@ -3,12 +3,12 @@ import { MAX_TEMPLATES, TEMPLATE_ID_RE, TEMPLATE_MAX_BYTES, readTemplate } from 
 import { gate, ok, refuse } from "@/lib/server/library-http";
 import { countTemplates, getTemplate, removeTemplate, saveTemplate } from "@/lib/server/library-store";
 
-/** One event template: GET the whole of it to start an event from, PUT to save it, DELETE to remove it. */
+/** One owner-scoped event template: GET to start an event from, PUT to save, DELETE to remove. */
 
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(req: NextRequest, ctx: Ctx) {
-  const g = gate(req);
+  const g = await gate(req);
   if ("res" in g) return g.res;
   const { id } = await ctx.params;
   const t = TEMPLATE_ID_RE.test(id) ? await getTemplate(g.owner, id) : null;
@@ -16,7 +16,7 @@ export async function GET(req: NextRequest, ctx: Ctx) {
 }
 
 export async function PUT(req: NextRequest, ctx: Ctx) {
-  const g = gate(req);
+  const g = await gate(req);
   if ("res" in g) return g.res;
   const { id } = await ctx.params;
   if (Number(req.headers.get("content-length") ?? 0) > TEMPLATE_MAX_BYTES) return refuse("too_large", 413);
@@ -37,7 +37,7 @@ export async function PUT(req: NextRequest, ctx: Ctx) {
 }
 
 export async function DELETE(req: NextRequest, ctx: Ctx) {
-  const g = gate(req);
+  const g = await gate(req);
   if ("res" in g) return g.res;
   const { id } = await ctx.params;
   await removeTemplate(g.owner, id);

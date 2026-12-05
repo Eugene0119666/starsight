@@ -1,6 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { NextResponse } from "next/server";
+import { requireApiUser } from "@/lib/auth/guards";
 import { CLAUDE_OFF, DAILY_LIMIT_MESSAGE, claudeFail, claudeOn, claudeSettings, fail, noStore, sameSite, takeDailyRead, textOf } from "@/lib/server/claude";
 import { PIECES_MAX_CHARS, PIECES_SYSTEM, VenuePiecesSchema, checkPieces, readPiecesPrevious } from "@/lib/vision-pieces";
 import { VISION_LIMITS, readVisionRequest, visionCost, visionUserContent } from "@/lib/vision-scene";
@@ -16,6 +17,9 @@ import { VISION_LIMITS, readVisionRequest, visionCost, visionUserContent } from 
 export const maxDuration = 300;
 
 export async function POST(req: Request) {
+  // a paid call on the server's Anthropic key: signed-in planners only
+  const auth = await requireApiUser(req);
+  if (!auth.ok) return auth.response;
   if (!claudeOn()) return fail(503, "off", CLAUDE_OFF);
   if (!sameSite(req)) return fail(403, "origin", "Use Claude vision from the StarSight page.");
   if (Number(req.headers.get("content-length") ?? 0) > VISION_LIMITS.maxPhotos * VISION_LIMITS.maxPhotoChars + PIECES_MAX_CHARS + 8000) return fail(413, "too_large", "The photos are too large together.");

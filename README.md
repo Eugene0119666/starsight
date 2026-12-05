@@ -60,8 +60,8 @@ protodrop/
 │       ├── share/[slug]/feedback/      C  POST the client's response
 │       ├── share/[slug]/models/[id]/   B  uploaded models a published page uses (GET, HEAD, PUT)
 │       ├── hi3d/                       B  Hi3D from the app: status, connect, callback, disconnect, prompt (Claude), quote, generate, task/[id], task/[id]/model
-│       ├── vision/scene/route.ts       B  Claude vision: venue photos to parts (Jinyang's schema)
-│       ├── library/                    B  studio library: list, assets/[id] (record, upload, file), templates/[id]
+│       ├── vision/scene, vision/pieces B  Claude vision: venue photos to simple shapes, or to the coded hall's pieces
+│       ├── library/                    B  owner-scoped event templates: list, templates/[id]
 │       ├── models/route.ts             B  lists the built-in GLBs in public/models
 │       └── render/route.ts             B  AI concept endpoint, returns 501 until set up
 ├── components/
@@ -74,9 +74,7 @@ protodrop/
 │   ├── ItemScene.tsx                   B  the space and its items in 3D, to scale: GLB loading, drag, tint
 │   ├── venue-kit-3d.ts                 B  draws a venue kit: the hall modelled in 3D, or the garden
 │   ├── ModelCheck.tsx                  B  model preview and size test on the item page
-│   ├── Hi3dConnect.tsx                 B  Hi3D connection card on the Assets page
-│   ├── StudioKeyForm.tsx               B  the one field where a browser is given the studio key
-│   ├── LibraryStatus.tsx               B  studio library card on the Assets page: saved, uploading, space used
+│   ├── Hi3dConnect.tsx                 B  Admin-only Hi3D OAuth connection card on `/admin/hi3d`
 │   ├── Templates.tsx                   B  "Save as template" on an event, and the template list on the Events page
 │   ├── Hi3dMakeModel.tsx               B  "Make 3D model with Hi3D" for an item or the venue: up to 4 pictures, video frames, Claude's description
 │   ├── SceneFromPhotos.tsx             B  "Build with Claude vision": venue photos to parts, Read again, Change it
@@ -95,9 +93,9 @@ protodrop/
 │   ├── video-frames.ts                 B  picks sharp, different frames from a video for Hi3D
 │   ├── glb.ts                          B  shared GLB loader and cache (paths and asset references)
 │   ├── assets.ts                       B  asset rules: references, upload limits, which items use a model
-│   ├── asset-store.ts                  B  asset library in the browser (IndexedDB), kept in step with the studio library
-│   ├── library.ts                      B  studio library rules: templates, file paths, sync plan (no network)
-│   ├── library-client.ts, templates-client.ts B  browser calls to /api/library; save and start templates
+│   ├── asset-store.ts                  B  owner-scoped private asset client (`/api/assets*`, Private Blob signed URLs) & templates
+│   ├── library.ts                      B  event template & library rules (no network)
+│   ├── library-client.ts, templates-client.ts B  authenticated browser calls to /api/library; save and start templates
 │   ├── model-thumb.ts                  B  one still picture of a GLB for the library
 │   ├── hi3d/core.ts                    B  Hi3D reply reading, admin-key check, model settings (no network)
 │   ├── hi3d/prompt.ts                  B  what Claude is asked when it writes the Hi3D description
@@ -117,8 +115,8 @@ protodrop/
 │   ├── share-server.ts                 C  client pages: Neon when DATABASE_URL is set, else server memory
 │   ├── server/db.ts, kv.ts, files.ts      Neon tables, small saved values, files (Blob or .data)
 │   ├── server/model-shrink.ts          B  shrinks a Hi3D GLB inside the server (glTF Transform, Meshopt, WebP)
-│   ├── server/library-store.ts         B  studio library store: Neon and Blob, or a JSON file on a laptop
-│   ├── server/library-http.ts, owner.ts B  route helpers; whose library a request uses (the seam for user accounts)
+│   ├── server/library-store.ts         B  owner-scoped event templates store: Neon `pd_library_templates` or `.data/library.json`
+│   ├── server/library-http.ts          B  session-authenticated route helpers for `/api/library`
 │   ├── share-client.ts                 C  publish, sync, send responses
 │   ├── image.ts                           photo resize before saving
 │   └── styles.ts                          brand name, style presets, template concept
@@ -151,7 +149,7 @@ Not built in part B yet: overlap checks between items, and splitting a fused Hi3
 | Planner data | Browser localStorage with seed data | Used. Supabase on hold |
 | Client pages | Neon Postgres when `DATABASE_URL` is set, else the app server's memory; their 3D models in Vercel Blob (or the `.data` folder on a laptop) | Neon used locally; Blob not tried yet |
 | 3D generation | Hi3D's official MCP called by the app server with the planner's own sign-in (personal credits), shrunk with glTF Transform (Meshopt, WebP) | Built. Not yet run for a real model from the app |
-| Studio library | Asset list and templates in Neon, asset files in Vercel Blob, behind the studio key | Built; tried on a laptop server, not yet on Vercel |
+| Event templates | Per-user reusable event templates in Neon (`pd_library_templates`) or `.data/library.json` | Built and tested |
 | Tests | Vitest | 136 tests |
 | Hosting | Vercel (Hobby, free for non-commercial use) with Neon and Vercel Blob | Deployed at starsightmy.vercel.app (and protodrop.vercel.app) from `main` |
 | Vision | Claude API (`@anthropic-ai/sdk`), Sonnet 5.5 by default, from two server routes: venue from photos, and the description sent to Hi3D | Built and tested against a mock server. Not yet run against the live API |
@@ -178,50 +176,70 @@ To demo the client link on a phone, run the app on a laptop, open the event's st
 4. Pick it as the item's 3D model (it shows under Assets as built in), open the item page and read the size test. Mark it "Needs a new model" if it fails. Or skip step 3 and add the GLB on the Assets page: it is kept in the browser, and shrinking first still makes it faster on phones.
 5. Add the proof to `docs/hi3d-proof/<name>/`: the input image, settings, task ID and credits.
 
-## Hi3D from the app
+## Authentication, Roles & Per-User Credits
 
-Before, every model meant running Hi3D in Antigravity and copying the GLB over by hand. Now the item page has **Make 3D model with Hi3D**: the item photo goes to Hi3D, the planner sees the price, confirms, and the finished model is shrunk, added to Assets and set on the item, back in review for the vendor.
+StarSight uses passwordless **Continue with Google** (OpenID Connect via `openid-client` with PKCE `S256`, `state`, `nonce`, verified `email_verified === true` ID tokens, and `jose`-signed HttpOnly cookies backed by revocable Neon `pd_sessions`).
+
+- **Roles & status:** Every first-time verified Google user is created as `planner` (`status: active`) with a private synced workspace and a **0-credit** internal StarSight generation allocation until an admin grants a demo budget.
+- **Initial admin bootstrap (server-only):** Configure `PROTODROP_BOOTSTRAP_ADMIN_EMAIL` and/or `PROTODROP_BOOTSTRAP_ADMIN_GOOGLE_SUB` on the server (never hard-coded in source, never client-assignable; existing env var and `pd_*` table names are preserved for compatibility). When zero active admins exist in the database, the first matching verified Google sign-in becomes the initial `admin`.
+- **Enforcement:** Next.js 16 `proxy.ts` redirects unauthenticated visitors to `/login`, while Server Component layouts/pages and every API route enforce live DB sessions, active status, role (`admin` vs `planner`), and resource ownership. Suspending a user immediately revokes all active sessions; the server prevents demoting or suspending the last active admin.
+- **Guest links preserved:** `/e/[slug]` remains publicly readable without sign-in, serving only explicitly published proposal snapshots and published 3D models. Guest Approve / Request changes responses are scoped to the specific published proposal revision (`409 stale_revision` if the planner republished while the guest was viewing).
+- **Owner-scoped persistence & legacy browser migration:** Events (`pd_events`), items (`pd_items`), private assets (`pd_assets`), and Hi3D jobs (`pd_hi3d_jobs`) persist per owner in Neon Postgres so another device resumes drafts seamlessly. Existing browser `localStorage` / IndexedDB data is preserved through an explicit authenticated **Import into my account** banner; legacy published proposals keep guest read links working and require cryptographic proof of the legacy browser token (`POST /api/share/[slug]/claim` or `/api/workspace/import`) before assigning write ownership, never handing existing proposals to a different account.
+- **Private vs public storage:** Private draft assets and Hi3D generated models are NEVER written to the public Vercel Blob store (`BLOB_READ_WRITE_TOKEN`). Private media uses `PRIVATE_BLOB_READ_WRITE_TOKEN` (`access: "private"`), else Neon `pd_private_blobs`, else local `.data/private-files`. On Vercel with `PRIVATE_BLOB_READ_WRITE_TOKEN`, private GLB uploads and downloads above Vercel's 4.5 MB function body limit (up to 50 MB) use narrowly scoped `@vercel/blob` 2.9 private signed URLs (`POST /api/assets/upload` -> direct private PUT/multipart -> `POST /api/assets/finalize` verifying size, content type, magic header, and SHA-256 hash before saving `pd_assets`; owner-checked `GET /api/assets/[id]/content` and `GET /api/hi3d/task/[id]/model` return short-lived `307` private signed GET redirects with `Cache-Control: private, no-store` and `Vary: Cookie`). Locally (without `PRIVATE_BLOB_READ_WRITE_TOKEN`), the simple direct multipart `POST /api/assets` and binary stream path is retained. Only 3D models explicitly referenced by a published share reach public Blob / guest share routes.
+- **Required OAuth callback URLs & environment variables** (see `.env.example`, never commit real secrets):
+  - Google Cloud Console OAuth 2.0 Web Client authorized redirect URIs:
+    - Local: `http://localhost:3000/api/auth/google/callback`
+    - Deployed: `https://<your-domain>/api/auth/google/callback`
+  - Hi3D MCP OAuth redirect URI (registered dynamically by the server when an admin connects):
+    - Local: `http://localhost:3000/api/hi3d/callback`
+    - Deployed: `https://<your-domain>/api/hi3d/callback`
+  - Required server env vars: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`, `DATABASE_URL` (on Vercel), plus `PROTODROP_BOOTSTRAP_ADMIN_EMAIL` / `PROTODROP_BOOTSTRAP_ADMIN_GOOGLE_SUB`, `HI3D_SECRET`, `APP_URL`, `BLOB_READ_WRITE_TOKEN` (public share models only), and `PRIVATE_BLOB_READ_WRITE_TOKEN` (private assets/Hi3D outputs).
+
+## Hi3D from the app (Admin MCP & Internal Quotas)
+
+The item page has **Make 3D model with Hi3D**: up to four pictures (front, back, left, right, or sharp frames picked from a walk-around video) plus a description Claude writes from them go to Hi3D for a free live quote, the planner confirms the quoted price, and the finished model is shrunk into their private Assets and set on the item for vendor review.
 
 **More than one picture** (from Jinyang's editor): up to four pictures, in the order front, back, left, right, which the planner can reorder or remove. Besides photos, a short video walking round the item can give the frames: **Pick frames for me** splits the video into one stretch per free place and keeps the sharpest, best-lit moment of each, preferring ones that look different from those already picked; **Add the frame on screen** takes the paused frame. The video stays in the browser; only the kept frames are sent. All pictures are resized together to stay under Vercel's 4.5 MB request limit.
 
 **The description is written by Claude, not typed.** When the planner asks for the price, Claude reads the pictures and writes the description that goes to Hi3D with them (`app/api/hi3d/prompt`, `lib/hi3d/prompt.ts`): what the item is made of, its colours and parts, how it stands, and what to leave out (background, floor, people). Nobody edits it; it is shown with the price, before any credits are spent. One call costs about US$0.01 on Sonnet 5.5 (one picture at 2048 px is about 4,000 image tokens; the answer is about 300). If Claude is off or fails, the décor template filled in from the item's name, category, size and colours is sent instead, and the price card says why.
 
-**How it connects, without Antigravity and without an API bill.** Hi3D's MCP (`https://agent.hi3d.ai/mcp`) is a normal web endpoint with a standard sign-in: OAuth 2.1 with PKCE, open client registration and refresh tokens. So the app server is simply one more MCP client, like Antigravity. The planner presses **Connect Hi3D** on the Assets page, signs in on hi3d.ai (the app never sees the password), and the server keeps the sign-in. Models use that account's personal credits, the same credits Antigravity uses. The paid API (Hi3D API or fal.ai, about USD 2.10 a model) is not needed.
+**Demo MCP vs commercial API distinction:** StarSight allocations are **internal generation quotas** (no credit sales, payments, or rollover in this release). In demo mode, an admin connects their Hi3D MCP account (`https://agent.hi3d.ai/mcp`) on `/admin/hi3d` and grants demo budgets to planners on `/admin/users`. Because personal Hi3D credits are non-transferable, any public paid multi-tenant launch requires a separately authorized Hi3D commercial API or commercial agreement.
 
-**What it calls** (all through `tools/call`): `upload_input` then `quote_generation` (free) for the price, `create_generation` (charged, one per quote) only after the planner confirms, `get_task` until done, `get_task_outputs` for the GLB, and `get_balance` (free) for the credits left. Settings: v3.0, quality, textured, PBR, private, the same 45-credit tier as before.
+**Admin-only OAuth & token security:**
 
-**Spending is guarded:**
+- Only active admins can open `/admin/users` or `/admin/hi3d`, connect/disconnect Hi3D MCP, reconcile ambiguous jobs, or view the Hi3D provider account balance (`/api/admin/hi3d/status`). Planners only see their own StarSight credit balance and history (`/credits`).
+- The old shared `HI3D_ADMIN_KEY` browser key and `x-hi3d-key` header have been removed completely. Hi3D OAuth `state` is bound server-side to the initiating admin and consumed once atomically before token exchange.
+- Provider tokens stay encrypted server-side (AES-256-GCM using `HI3D_SECRET`, falling back to `SESSION_SECRET`). Existing encrypted `hi3d:connection` records written with the legacy `HI3D_ADMIN_KEY` remain safely decryptable if `HI3D_ADMIN_KEY` is kept temporarily on the server during migration (never accepted for HTTP auth) and transparently re-encrypt under `HI3D_SECRET`. **When a reconnect is required:** if both `HI3D_SECRET` and the old `HI3D_ADMIN_KEY` are removed or rotated before re-encrypting, the saved ciphertext can no longer be decrypted and an admin must click **Connect Hi3D** once on `/admin/hi3d`.
 
-- Hi3D is off until the server has `HI3D_ADMIN_KEY` (16+ characters). Every call must carry it; the planner types it once on the Assets page and the browser keeps it. A Host header is not trusted, because anyone on the same Wi-Fi can fake "localhost".
-- The server confirms only quotes it got from Hi3D itself, each once, within 30 minutes, and never above `HI3D_MAX_CREDITS` (default 60), whatever the browser sends.
-- A model already paid for is remembered in the browser, so a reload carries on following it instead of paying again.
+**Atomic quota enforcement & reconciliation:**
 
-**Where things are kept:** the sign-in in Postgres (`pd_kv`) or, without a database, in `.data/kv.json` (ignored by git, file mode 600). It is always encrypted with AES-256-GCM, using `HI3D_SECRET` or else the admin key. Finished models are shrunk inside the server (`lib/server/model-shrink.ts`, the same steps as `npm run shrink-model` and a byte-identical result: the 40.6 MB pelamin comes out at 0.47 MB in about 2 s; textures are resized first, so it peaks at about 650 MB of memory, well inside a Vercel Hobby function) and kept in Blob or `.data/files/`, so fetching one again costs nothing.
-
-**Trying it on this computer:** put `HI3D_ADMIN_KEY=<openssl rand -hex 16>` in `.env.local`, run `npm run build && npm start`, open `http://localhost:3000/assets`, type the key, press Connect Hi3D and sign in. The balance check and the price are free.
+- Uses Hi3D's live quote amount (`quote_generation`) rather than a fixed cost, enforces `HI3D_MAX_CREDITS` (default 60), requires explicit user confirmation (`confirmed: true`), and binds quotes, tasks, and model downloads strictly to the initiating planner.
+- Credits are reserved atomically before calling `create_generation` (single-statement locked CTE in Postgres / serialized mutex locally) with unique ledger idempotency keys, preventing overspending or double-debits on concurrent submissions or retries.
+- Accepted provider jobs settle once (`reserved -> used`). Definitive uncharged provider rejections release reserved credits back to `available` (and explicit provider refunds on failed tasks refund once). Ambiguous submissions (network drop, timeout, or reply missing `task_id`) keep credits `reserved`, prevent duplicate provider calls, and appear on `/admin/hi3d` for admin reconciliation (**Settle charged** or **Release hold** with actor and audit reason recorded).
 
 ## Deploy on Vercel
 
-Vercel's functions keep no memory or files between requests, so three things move off the server when the settings below are present (without them, a laptop keeps working as before):
+Vercel's functions keep no memory or files between requests, so durable state moves to Neon Postgres and Vercel Blob:
 
 | What | Laptop (no settings) | Vercel |
 |---|---|---|
-| Client pages and responses | Server memory | Neon Postgres (`pd_shares`, `pd_share_feedback`), tables made on first use |
-| 3D models on client links | Server memory, or `.data/files` with a database | Vercel Blob. The planner's browser uploads straight to Blob (a function takes at most 4.5 MB), then the server checks the file's hash before listing it |
-| Hi3D sign-in, quotes and finished models | `.data/` | Neon (`pd_kv`) and Blob |
-| Studio library: assets and templates | `.data/library.json` and `.data/files/library` | Neon (`pd_library_assets`, `pd_library_templates`) and Blob |
+| Users, sessions, events, items, assets metadata, templates, quotas & ledger | `.data/state.json` & `.data/library.json` | Neon Postgres (`pd_users`, `pd_sessions`, `pd_events`, `pd_items`, `pd_assets`, `pd_library_templates`, `pd_credit_accounts`, `pd_hi3d_quotes`, `pd_hi3d_jobs`, `pd_credit_ledger`) |
+| Private asset binaries & Hi3D generated models | `.data/private-files/` | Private Vercel Blob (`PRIVATE_BLOB_READ_WRITE_TOKEN`, `access: "private"`) or Neon `pd_private_blobs` |
+| Published guest proposals & revision-scoped feedback | Server memory | Neon Postgres (`pd_shares`, `pd_share_feedback`) |
+| Explicitly published guest 3D models | Server memory / `.data/files/` | Public Vercel Blob (`BLOB_READ_WRITE_TOKEN`, `share-models/<slug>/<id>.glb` only) |
+| Encrypted Hi3D OAuth tokens & one-time OAuth states | `.data/kv.json` | Neon Postgres (`pd_kv`) |
 
 Steps:
 
-1. **Database.** Claim the trial Neon database in `.env.local` (it expires otherwise), or add Neon from the Vercel Marketplace. Either way the project needs `DATABASE_URL`.
-2. **Import the repo** at vercel.com/new. Framework: Next.js; the defaults are right.
-3. **Blob.** In the project's Storage tab, create a Blob store with **public** access and connect it; this sets `BLOB_READ_WRITE_TOKEN`. Public because a client's phone loads models straight from it; the addresses are long and random, and nothing else is stored there.
-4. **Variables:** `DATABASE_URL`, `HI3D_ADMIN_KEY` (`openssl rand -hex 16`), and optionally `HI3D_SECRET`, `HI3D_MAX_CREDITS`, `STUDIO_KEY` and `LIBRARY_MAX_MB` (see [Studio library](#studio-library)). Redeploy.
-5. Open `/assets` on the live address, type the key and press Connect Hi3D. Hi3D's sign-in sends you back to `/api/hi3d/callback` on the same address.
+1. **Database.** Add Neon Postgres and set `DATABASE_URL`. Tables are created/migrated idempotently on first use.
+2. **Google OAuth.** Create a Web OAuth Client in Google Cloud Console, add `https://<your-domain>/api/auth/google/callback`, and set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `SESSION_SECRET`, `APP_URL`, and `PROTODROP_BOOTSTRAP_ADMIN_EMAIL` (and/or `PROTODROP_BOOTSTRAP_ADMIN_GOOGLE_SUB`).
+3. **Blob stores.** Connect a **private** Blob store (`PRIVATE_BLOB_READ_WRITE_TOKEN`) for private planner assets & Hi3D outputs, and a **public** Blob store (`BLOB_READ_WRITE_TOKEN`) solely for explicitly published guest share models.
+4. **Hi3D encryption.** Set `HI3D_SECRET` (`openssl rand -hex 32`) and optionally `HI3D_MAX_CREDITS`. Redeploy.
+5. Sign in with your bootstrap admin Google account, open `/admin/hi3d` to connect Hi3D, and grant demo budgets to planners on `/admin/users`.
 
 **Cost:** RM0 on the Hobby plan, Neon's free plan and Blob's free allowance (1 GB stored, 10 GB transfer a month). The Hobby plan is for personal, non-commercial use only: a studio using the app for paid work needs Vercel Pro.
 
-**Limits on Vercel:** a request or reply can be at most 4.5 MB (photos sent to Hi3D are resized to 2048 px to fit; models go through Blob), and a function can run for at most 5 minutes (making a model ready takes seconds).
+**Limits on Vercel:** a function request or response body can be at most 4.5 MB. Photos sent to Hi3D are resized to at most 2048 px to fit; private GLB assets and Hi3D models up to 50 MB bypass the function body limit via narrowly scoped `@vercel/blob` 2.9 private signed URLs when `PRIVATE_BLOB_READ_WRITE_TOKEN` is configured; explicitly published guest models go through public Blob (`BLOB_READ_WRITE_TOKEN`). A function can run for at most 5 minutes (shrinking a model takes seconds).
 
 ## Asset library
 
@@ -233,16 +251,12 @@ Before, every new item meant uploading its photo again, and a 3D model had to be
 - **Where files live:** the browser's IndexedDB, which holds far more than localStorage, so a few-MB model fits. Nothing is uploaded until a client link uses it. Then, after publishing, the planner's browser sends each uploaded model the page uses to the app server (`/api/share/<slug>/models/<id>`), and the client's phone loads it from there. The server only takes a model the page's items point at, and only if the bytes hash to its id.
 - **Limits:** photos up to 8 MB before resizing; models up to 50 MB, with a warning above 8 MB (shrink them with `npm run shrink-model`); a model in use cannot be deleted until its items point elsewhere.
 
-## Studio library
+## Event templates & synced assets
 
-The asset library and event templates are also saved on the app server, so they follow the planner to any laptop.
+Signed-in planners automatically sync their private assets and reusable event templates across devices without any shared studio key:
 
-- **Turning it on.** The server needs `STUDIO_KEY` (16+ characters), or it uses `HI3D_ADMIN_KEY`. Each laptop types that key once on the Assets page (in the Hi3D card, which asks for the same key) and the browser keeps it. Without it nothing leaves the browser, as before.
-- **Assets.** A new photo or model is uploaded in the background. On Vercel the browser sends the file straight to Blob (a function takes at most 4.5 MB) and the server checks its size and hash before listing it in Neon. Another laptop lists the files at once and downloads each one the first time it is used, so opening the library costs no transfer. Renames and deletions reach the other laptops at their next load.
-- **Templates.** "Save as template" on an event keeps its space, layout, colours, budget lines, concept and the items it places (a copy of each, with its photo). It leaves out the couple, date, budget, notes, reference photo, client link and responses. "Start an event" on the Events page makes a new event from it; items that this browser lacks are added. A template can be up to 3.5 MB, and a studio can keep 200.
-- **Where it is kept.** Neon and Blob when the server has both (`DATABASE_URL`, `BLOB_READ_WRITE_TOKEN`); on a laptop without Blob, `.data/library.json` and `.data/files/library`. The two are never mixed, so a laptop sharing the Neon database never lists files only it has. On Vercel without both, the library is off.
-- **Cost.** Blob's free plan has 1 GB stored and 10 GB transfer a month, and Vercel blocks the store for 30 days if a free plan goes over. So the library stops taking files at 500 MB (change it with `LIBRARY_MAX_MB`), never lists the Blob store (list calls count against a smaller allowance), and keeps each file once: its name is its hash. Blob files are public to anyone with the address, so each studio's files sit in a folder named from a hash of the key.
-- **User accounts.** For now one key means one shared studio library. `lib/server/owner.ts` decides whose library a request uses; when sign-in arrives it returns the signed-in user instead, and nothing else changes.
+- **Private assets:** Photos and 3D models are stored privately per user via `/api/assets*` (Vercel Private Blob with narrowly scoped `allowOverwrite: false` signed URLs on Vercel, or Neon / local `.data/private-files`). Only 3D models explicitly referenced by a published proposal ever enter public share storage.
+- **Templates:** "Save as template" on an event keeps its space, layout, colours, budget lines, concept, and the items it places (leaving out couple, date, budget, notes, reference photo, client link, and responses). "Start an event" on the Events page makes a new event from it and adds any missing items. Templates are stored strictly per authenticated user in Neon `pd_library_templates` (or `.data/library.json` locally), up to 3.5 MB each and 200 per account.
 
 ## A venue from one photo
 
@@ -311,9 +325,9 @@ The shapes are simple, so a Claude vision venue looks blocky, and it is Claude's
 
 ## Known limits
 
-- Without `DATABASE_URL`, client pages live in the app server's memory: they are cleared when the server restarts. With it they live in Neon. The Vercel Blob path has been built but not yet tried on a real Blob store.
-- Only the browser that first published a link can update or remove it. A second laptop with the same seeded event sees "Another browser already published this link" and must change the link.
-- Planner data stays in one browser. Clearing it resets to the demo data.
+- Without `DATABASE_URL`, client pages live in server memory and workspace/quota state lives in `.data/state.json`. With `DATABASE_URL`, all user/workspace/quota/share state persists in Neon Postgres across devices.
+- Live Google sign-in requires external Google Cloud OAuth credentials (`GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`) and callback registration (`/api/auth/google/callback`).
+- The demo uses an admin-configured Hi3D MCP account with internal StarSight quotas (no credit sales, payments, or rollover). A public paid multi-tenant launch requires a separately authorized Hi3D commercial API or agreement because personal Hi3D credits are non-transferable.
 - The WhatsApp link (`wa.me`) and the Bahasa Melayu and 中文 wording are not checked yet.
 - The 3D venue in step 4 is procedural and not to scale. The top view and the 3D view in step 3 are to scale.
 - The 3D view shows one unit of each placement, and does not check whether items overlap.
@@ -321,9 +335,8 @@ The shapes are simple, so a Claude vision venue looks blocky, and it is Claude's
 - A venue from wall photos is a box: walls are flat pictures, so doors, windows and a stage recess have no depth, and the floor is one colour. A slanted roof, columns or an L-shaped hall are not modelled. A photo that shows only part of a wall is stretched over the whole wall. Wall photos are not saved after a reload.
 - Only the pelamin has a Hi3D model, made from a simulated picture. Hi3D returns a whole set as one mesh, so its parts cannot be moved separately.
 - Tint recolours the whole model: shading comes from the model, colour from the tint.
-- Without the studio key the asset library is kept per browser: another laptop starts with an empty library, and clearing site data empties it. With the key, see [Studio library](#studio-library). Events and items are still kept per browser; only templates of them are shared. Models sent with a client link are kept with the page: in server memory without a database (cleared on restart, 30 MB each, 300 MB in all), else in Blob or `.data/files`.
 - The village hall's sizes are estimated from the court lines in one photo, and the garden's from one photo by eye, not measured on site. The hall's pieces are modelled by eye from that photo: the curtain folds, door panels and window pattern are close, not exact copies.
-- Hi3D from the app is built and tested up to the sign-in link and the guards, but no real model has been made from the app yet. Hi3D's reply shapes are read by field name, so a renamed field shows "came back in a shape the app does not know" instead of failing silently.
+- Hi3D from the app is built and tested with mocked provider responses and guards, but no real model has been made from the app yet; live generation requires an admin to connect Hi3D on `/admin/hi3d`. Hi3D's reply shapes are read by field name, so a renamed field shows "came back in a shape the app does not know" instead of failing silently.
 - One Hi3D account per app copy: whoever connects pays for every model made from it.
 - Claude vision was first run live on 6 Dec on two single photos: the village hall (44 parts, 23 s, about US$0.04) and a flower garden (35 parts, 19 s, about US$0.03), Sonnet 5.5. The hall's roof panels came back sloping the same way; the prompt now spells out the roof's rotations, untested. Claude's Hi3D descriptions are tested against a mock of the API only. How well Sonnet 5.5 reads a venue, and whether Opus 5.5 reads it better, has not been compared.
 - All seed vendors, items and prices are made up.

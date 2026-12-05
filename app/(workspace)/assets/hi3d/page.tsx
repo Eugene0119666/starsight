@@ -1,14 +1,6 @@
-import { Hi3dConnect } from "@/components/Hi3dConnect";
-import { TopBar } from "@/components/TopBar";
+import { redirect } from "next/navigation";
 
+/** The Hi3D connection is admin-only on this build and lives on /admin/hi3d; older links land there. */
 export default function Hi3DPage() {
-  return (
-    <>
-      <TopBar crumbs={[{ label: "Assets", href: "/assets" }, { label: "Hi3D connection" }]} />
-      <main className="mx-auto max-w-4xl px-6 py-8">
-        <h1 className="text-3xl font-bold tracking-tight">Hi3D connection</h1>
-        <Hi3dConnect />
-      </main>
-    </>
-  );
+  redirect("/admin/hi3d");
 }

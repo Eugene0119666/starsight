@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 
-export function TopBar({ crumbs, badge = "Demo workspace" }: { crumbs: { label: string; href?: string }[]; badge?: string }) {
+export function TopBar({ crumbs, badge = "Synced workspace" }: { crumbs: { label: string; href?: string }[]; badge?: string }) {
   return (
     <div className="flex items-center justify-between gap-3 border-b border-line px-6 py-3.5 lg:px-10">
       <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-2 text-sm">

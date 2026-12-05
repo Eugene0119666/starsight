@@ -1,21 +1,22 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { NextResponse } from "next/server";
 import { cleanPrompt, hi3dPromptSystem, promptUserContent, readPromptRequest } from "@/lib/hi3d/prompt";
-import { fail, guarded, noStore } from "@/lib/hi3d/http";
+import { fail, guardedUser, noStore } from "@/lib/hi3d/http";
 import { CLAUDE_OFF, DAILY_LIMIT_MESSAGE, claudeFail, claudeOn, claudeSettings, sameSite, takeDailyRead, textOf } from "@/lib/server/claude";
 import { visionCost } from "@/lib/vision-scene";
 
 /**
  * POST { kind: "venue" | "item", references: [{ image, mime }] (1 to 4: front, back, left, right), name?, facts? }:
  * Claude reads the pictures and writes the description that goes to Hi3D with them (lib/hi3d/prompt). Free on Hi3D;
- * one Claude call on the server's key, counted against VISION_DAILY_LIMIT. Behind the same admin key as the other
+ * one Claude call on the server's key, counted against VISION_DAILY_LIMIT. Signed-in planners only, like the other
  * Hi3D routes, since it is only used on the way to a Hi3D price.
  */
 
 export const maxDuration = 120;
 
 export async function POST(req: Request) {
-  return guarded(req, async () => {
+  // a paid call on the server's Anthropic key: signed-in planners only
+  return guardedUser(req, async () => {
     if (!claudeOn()) return fail(503, "claude_off", CLAUDE_OFF);
     if (!sameSite(req)) return fail(403, "origin", "Use Hi3D from the StarSight page.");
     const read = readPromptRequest(await req.json().catch(() => null));
