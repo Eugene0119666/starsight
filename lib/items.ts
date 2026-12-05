@@ -1,8 +1,8 @@
+import { isModelRef } from "./assets";
 import type { Item, PriceUnit } from "./types";
 
 /** Rules for a vendor item. Pure, so it can be tested and reused by a server route later. */
 
-export const MODEL_RE = /^\/models\/[\w.-]+\.glb$/;
 export const SIZE_MAX_CM = 2000;
 export const PRICE_MAX_SEN = 100_000_00; // RM 100,000
 export const MAX_COLOURS = 4;
@@ -27,7 +27,7 @@ export function validateItem(f: ItemFields): ItemErrors {
   if (!Number.isInteger(f.priceSen) || f.priceSen < 0 || f.priceSen > PRICE_MAX_SEN) e.priceSen = "Between RM 0 and RM 100,000.";
   if (f.priceUnit !== "rent" && f.priceUnit !== "sale") e.priceUnit = "Rent or sale.";
   if (f.colours.length > MAX_COLOURS || f.colours.some((c) => !HEX.test(c))) e.colours = `Up to ${MAX_COLOURS} colours.`;
-  if (f.modelUrl && !MODEL_RE.test(f.modelUrl)) e.modelUrl = "Use a file in public/models, e.g. /models/arch.glb";
+  if (f.modelUrl && !isModelRef(f.modelUrl)) e.modelUrl = "Pick a 3D model from the assets.";
   return e;
 }
 

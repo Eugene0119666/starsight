@@ -11,6 +11,7 @@ import { BRAND, STUDIO, styleOf } from "@/lib/styles";
 import { rm, totals } from "@/lib/budget";
 import { fmtSen, itemLines, itemQuote } from "@/lib/quote";
 import { fetchShare, sendFeedback } from "@/lib/share-client";
+import { sharedModelPath } from "@/lib/assets";
 import type { ShareSnapshot } from "@/lib/share-server";
 import type { Theme } from "@/lib/types";
 
@@ -36,7 +37,8 @@ export default function ProposalPage() {
 
   useEffect(() => {
     let live = true;
-    fetchShare(slug).then((s) => live && setSnap(s));
+    // models from the planner's asset library are served from the app server, next to the proposal
+    fetchShare(slug).then((s) => live && setSnap(s && { ...s, items: s.items.map((i) => (i.modelUrl ? { ...i, modelUrl: sharedModelPath(slug, i.modelUrl) } : i)) }));
     return () => {
       live = false;
     };

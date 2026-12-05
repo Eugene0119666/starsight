@@ -54,7 +54,7 @@ export function ModelCheck({ item }: { item: Item }) {
       )}
       {error && (
         <p className="mt-2 flex items-start gap-1.5 text-sm text-red-300">
-          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" /> {item.modelUrl} could not be loaded: {error} Check the file is in public/models.
+          <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" /> The 3D model could not be loaded: {error} Pick it again from the assets.
         </p>
       )}
     </div>

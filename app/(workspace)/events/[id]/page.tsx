@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import {
+  FolderOpen,
   ArrowLeft,
   ArrowRight,
   Box,
@@ -35,6 +36,7 @@ import { Swatches, fmtDate } from "@/components/EventCards";
 import { PaletteEditor } from "@/components/PaletteEditor";
 import { ItemsStep } from "@/components/ItemsStep";
 import { Segmented } from "@/components/Segmented";
+import { AssetPicker, useUpload } from "@/components/AssetPicker";
 import type { VenueSceneHandle } from "@/components/VenueScene";
 import { deleteEvent, duplicateEvent, eventStatus, getEvent, saveEvent, slugify, slugTaken, useDB, useHydrated } from "@/lib/store";
 import { STUDIO, STYLES, makeConcept, styleOf } from "@/lib/styles";
@@ -178,22 +180,15 @@ const numOrNull = (v: string) => {
 function BriefStep({ ev, update, next }: StepProps) {
   const router = useRouter();
   const fileRef = useRef<HTMLInputElement>(null);
-  const [err, setErr] = useState<string | null>(null);
 
   const pickStyle = (id: WeddingEvent["style"]) => {
     const s = styleOf(id);
     update({ style: id, palette: [...s.palette], layout: { ...ev.layout, focal: s.focal, ...s.layout } });
   };
 
-  const onFile = (f?: File) => {
-    setErr(null);
-    if (!f) return;
-    if (!/^image\/(png|jpe?g|webp)$/.test(f.type)) return setErr("Use a PNG, JPG or WebP image.");
-    if (f.size > 2 * 1024 * 1024) return setErr("Image must be 2 MB or smaller.");
-    const r = new FileReader();
-    r.onload = () => update({ referenceImage: r.result as string });
-    r.readAsDataURL(f);
-  };
+  // a new inspiration photo is kept in the asset library too, so the next event can pick it
+  const photoUp = useUpload((r) => r.dataUrl && update({ referenceImage: r.dataUrl }));
+  const [picking, setPicking] = useState(false);
 
   const ok = ev.couple.trim().length > 0 && ev.guests >= 10 && spaceOk(ev.space);
 
@@ -280,7 +275,16 @@ function BriefStep({ ev, update, next }: StepProps) {
         onChange={(e) => update({ notes: e.target.value })}
       />
 
-      <input ref={fileRef} type="file" accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => onFile(e.target.files?.[0])} />
+      <input
+        ref={fileRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          void photoUp.upload(e.target.files, "photo");
+          e.target.value = "";
+        }}
+      />
       {ev.referenceImage ? (
         <div className="relative mt-4 h-48 overflow-hidden rounded-2xl border border-line">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -295,16 +299,31 @@ function BriefStep({ ev, update, next }: StepProps) {
           onDragOver={(e) => e.preventDefault()}
           onDrop={(e) => {
             e.preventDefault();
-            onFile(e.dataTransfer.files?.[0]);
+            void photoUp.upload(e.dataTransfer.files, "photo");
           }}
           className="mt-4 flex h-32 w-full flex-col items-center justify-center gap-1.5 rounded-2xl border border-dashed border-line bg-sage-tint/50 text-sm transition hover:border-sage/50"
         >
           <ImagePlus className="h-5 w-5 text-forest" />
-          <span className="font-semibold text-forest">Add an inspiration photo</span>
-          <span className="text-xs text-muted">Pinterest screenshot, previous event… PNG, JPG or WebP up to 2 MB</span>
+          <span className="font-semibold text-forest">{photoUp.busy ? "Adding…" : "Add an inspiration photo"}</span>
+          <span className="text-xs text-muted">Pinterest screenshot, previous event… PNG, JPG or WebP up to 8 MB</span>
         </button>
       )}
-      {err && <p className="mt-2 text-sm text-red-400">{err}</p>}
+      {!ev.referenceImage && (
+        <button type="button" className="btn-ghost mt-2 py-2 text-xs" onClick={() => setPicking(true)}>
+          <FolderOpen className="h-3.5 w-3.5" /> Choose from assets
+        </button>
+      )}
+      {photoUp.error && <p className="mt-2 text-sm text-red-400">{photoUp.error}</p>}
+      {picking && (
+        <AssetPicker
+          kind="photo"
+          onClose={() => setPicking(false)}
+          onPick={(_, dataUrl) => {
+            if (dataUrl) update({ referenceImage: dataUrl });
+            setPicking(false);
+          }}
+        />
+      )}
 
       <div className="mt-6 flex items-center justify-between">
         {ev.id.startsWith("e-") ? (

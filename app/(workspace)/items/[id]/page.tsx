@@ -10,6 +10,7 @@ import { ModelCheck } from "@/components/ModelCheck";
 import { ITEM_STATUS, ItemThumb, sizeText } from "@/components/ItemThumb";
 import { Swatches } from "@/components/EventCards";
 import { deleteItem, getItem, saveItem, useDB, useHydrated } from "@/lib/store";
+import { findModel, useAssets } from "@/lib/asset-store";
 import { needsReReview, type ItemFields } from "@/lib/items";
 import { fmtSen } from "@/lib/quote";
 import type { ItemStatus } from "@/lib/types";
@@ -19,6 +20,7 @@ export default function ItemPage() {
   const router = useRouter();
   const db = useDB();
   const hydrated = useHydrated();
+  const lib = useAssets();
   const it = getItem(db, id);
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -99,7 +101,7 @@ export default function ItemPage() {
                     <div>
                       <dt className="text-xs text-muted">3D model</dt>
                       <dd className="flex items-center gap-1.5 font-mono text-xs">
-                        <Box className="h-3.5 w-3.5 text-muted" /> {it.modelUrl ?? <span className="font-sans text-muted">Not added yet</span>}
+                        <Box className="h-3.5 w-3.5 text-muted" /> {it.modelUrl ? <span className="font-sans">{findModel(lib, it.modelUrl)?.name ?? it.modelUrl}</span> : <span className="font-sans text-muted">Not added yet</span>}
                       </dd>
                     </div>
                   </dl>

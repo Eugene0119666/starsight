@@ -16,7 +16,7 @@ A planner shows a client the event space in 3D before setup day, using the vendo
 
 | Step | Screen | What the user does | Main files |
 |---|---|---|---|
-| 0 | Items | Vendor adds an item: photo, real size in cm, price (rent or sale), colours, optional GLB path. It waits for review | `app/(workspace)/items/new/page.tsx`, `components/ItemForm.tsx`, `lib/items.ts` |
+| 0 | Items | Vendor adds an item: photo, real size in cm, price (rent or sale), colours, optional 3D model, the photo and model picked from Assets or uploaded there. It waits for review | `app/(workspace)/items/new/page.tsx`, `components/ItemForm.tsx`, `lib/items.ts` |
 | 0 | Item page | Vendor checks it: Approve, Needs a new model, or Reject, with a note. Items with a GLB show the model inside an outline of the typed size, with the size test (width and depth within 10% when scaled by height). Changing size or price sends an approved item back for review | `app/(workspace)/items/[id]/page.tsx`, `components/ModelCheck.tsx`, `lib/model-size.ts` |
 | 1 | Brief & space | Planner fills the brief and picks the space: room, stage wall or round table, with width, depth and height in cm. A room can take a venue look, "Village hall" or "Flower garden", drawn in code around the measured floor (see "A venue from one photo") | `app/(workspace)/events/[id]/page.tsx` (BriefStep, SpaceFields, VenueLook), `lib/venue-kit.ts` |
 | 2 | Concept | Draft concept from a template, edit the palette, save up to 4 colour themes for the client | same file (ConceptStep, ThemeList), `lib/styles.ts` |
@@ -27,6 +27,8 @@ A planner shows a client the event space in 3D before setup day, using the vendo
 | 7 | Overview | Links sent, approvals, changes requested, median minutes to send a link, items waiting for review, placed items that do not fit | `app/(workspace)/page.tsx`, `lib/metrics.ts` |
 
 Events can be duplicated to start the next client from the same space, items and colours.
+
+**Assets** (sidebar): one library of photos and GLB models. Add a file once and pick it for any item or event's inspiration photo, without uploading it again (`app/(workspace)/assets/page.tsx`, `components/AssetPicker.tsx`, `lib/asset-store.ts`). See "Asset library" below.
 
 ### Example (made-up figures, used in the seed and the tests)
 
@@ -47,19 +49,23 @@ protodrop/
 │   │   ├── events/page.tsx             A  event list
 │   │   ├── events/[id]/page.tsx        A  5-step event workspace
 │   │   ├── items/page.tsx              A  vendor item catalogue with status filter
-│   │   ├── items/new/page.tsx          A  new item from photo
+│   │   ├── items/new/page.tsx          A  new item from photo (or from an asset)
+│   │   ├── assets/page.tsx             B  asset library: photos and GLB models, upload once
 │   │   ├── items/[id]/page.tsx         A  vendor check, edit, delete, used in
 │   │   └── budgets/page.tsx            A  budgets across events
 │   ├── e/[slug]/page.tsx               C  client page
 │   └── api/
 │       ├── share/[slug]/route.ts       C  GET, PUT, DELETE the published page
 │       ├── share/[slug]/feedback/      C  POST the client's response
+│       ├── share/[slug]/models/[id]/   B  uploaded models a published page uses (GET, HEAD, PUT)
+│       ├── models/route.ts             B  lists the built-in GLBs in public/models
 │       └── render/route.ts             B  AI concept endpoint, returns 501 until set up
 ├── components/
 │   ├── ItemsStep.tsx                   A  step 3
 │   ├── SpacePlan.tsx                   A  top view to scale, drag to move
 │   ├── FitBadge.tsx, ItemThumb.tsx     A
 │   ├── ItemForm.tsx                    A
+│   ├── AssetPicker.tsx, AssetThumb.tsx B  choose or add a photo or model from the asset library
 │   ├── ShareSync.tsx                   C  publishes and pulls responses while the workspace is open
 │   ├── ItemScene.tsx                   B  the space and its items in 3D, to scale: GLB loading, drag, tint
 │   ├── venue-kit-3d.ts                 B  draws a venue kit: the hall with photo crops, or the garden
@@ -71,12 +77,16 @@ protodrop/
 │   ├── fit.ts                          C/B fit check in cm (used by the top view and the 3D view)
 │   ├── model-size.ts                   B  size test: model scaled by height, width and depth within 10%
 │   ├── venue-kit.ts                    B  venue kits: hall pieces and garden layout for a measured space
-│   ├── glb.ts                          B  shared GLB loader and cache
+│   ├── glb.ts                          B  shared GLB loader and cache (paths and asset references)
+│   ├── assets.ts                       B  asset rules: references, upload limits, which items use a model
+│   ├── asset-store.ts                  B  asset library in the browser (IndexedDB)
+│   ├── model-thumb.ts                  B  one still picture of a GLB for the library
+│   ├── sha256.ts                          file hash, with a fallback for pages on plain http
 │   ├── quote.ts                        C  item quote in sen
 │   ├── budget.ts                       C  event totals, estimate lines
 │   ├── messages.ts                     C  WhatsApp text in 3 languages
 │   ├── metrics.ts                      C  overview numbers
-│   ├── items.ts                        C  item rules (sizes, price, GLB path)
+│   ├── items.ts                        C  item rules (sizes, price, 3D model)
 │   ├── seed.ts                         C  demo data and upgrade of saved data
 │   ├── store.ts                        C  browser store (localStorage)
 │   ├── share-server.ts                 C  in-memory store for client pages
@@ -87,7 +97,7 @@ protodrop/
 ├── public/venues/                      B  photo crops for the venue kits
 ├── docs/hi3d-proof/                    B  input, settings, task ID and credits for every model
 ├── scripts/shrink-model.mjs            B  shrinks a Hi3D GLB for the web (glTF Transform through npx)
-├── tests/                              C/B fit, quote, messages, seed, items, share store, model size, venue kit
+├── tests/                              C/B fit, quote, messages, seed, items, share store, model size, venue kit, assets
 ├── vitest.config.mts
 └── package.json
 ```
@@ -111,7 +121,7 @@ Not built in part B yet: overlap checks between items, splitting a fused Hi3D mo
 | Planner data | Browser localStorage with seed data | Used. Supabase on hold |
 | Client pages | App server memory, written by the planner's browser | Used for the local demo. Cleared on restart |
 | 3D generation | Hi3D through MCP, shrunk with glTF Transform (Meshopt, WebP), GLB in `public/models` | Used. In-app API call on hold |
-| Tests | Vitest | 73 tests |
+| Tests | Vitest | 83 tests |
 | Hosting | Vercel | On hold |
 
 Cost: the local demo costs RM0 apart from Hi3D credits. Photos are resized to at most 900 px before saving so the browser store does not fill up.
@@ -133,8 +143,18 @@ To demo the client link on a phone, run the app on a laptop, open the event's st
 1. Photograph the vendor's real item and measure it in cm.
 2. Generate it with Hi3D (Image to 3D, through the Hi3D MCP). Each v3.0 High Quality run costs about 45 credits, so agree before running several.
 3. `npm run shrink-model -- <hi3d-output.glb> <name>` saves `public/models/<name>.glb`.
-4. Set the item's 3D model to `/models/<name>.glb`, open the item page and read the size test. Mark it "Needs a new model" if it fails.
+4. Pick it as the item's 3D model (it shows under Assets as built in), open the item page and read the size test. Mark it "Needs a new model" if it fails. Or skip step 3 and add the GLB on the Assets page: it is kept in the browser, and shrinking first still makes it faster on phones.
 5. Add the proof to `docs/hi3d-proof/<name>/`: the input image, settings, task ID and credits.
+
+## Asset library
+
+Before, every new item meant uploading its photo again, and a 3D model had to be copied into `public/models` and typed in as a path. Now each file is added once on the Assets page, or from the item form, and picked again wherever it is needed.
+
+- **Photos** are resized to 900 px, as before, and kept in the library. Picking one copies it onto the item or the event's inspiration photo, so deleting it from the library changes nothing else.
+- **3D models** (GLB) are kept whole, with a picture rendered once for the list. An item points at one as `asset:<id>`. Files in `public/models` show up as built in.
+- **The same file twice is kept once**: the id is the start of the file's SHA-256.
+- **Where files live:** the browser's IndexedDB, which holds far more than localStorage, so a few-MB model fits. Nothing is uploaded until a client link uses it. Then, after publishing, the planner's browser sends each uploaded model the page uses to the app server (`/api/share/<slug>/models/<id>`), and the client's phone loads it from there. The server only takes a model the page's items point at, and only if the bytes hash to its id.
+- **Limits:** photos up to 8 MB before resizing; models up to 50 MB, with a warning above 8 MB (shrink them with `npm run shrink-model`); a model in use cannot be deleted until its items point elsewhere.
 
 ## A venue from one photo
 
@@ -160,6 +180,7 @@ The badminton court on the floor is drawn at its real size (13.40 × 6.10 m), wh
 - The 3D view shows one unit of each placement, and does not check whether items overlap.
 - Only the pelamin has a Hi3D model, made from a simulated picture. Hi3D returns a whole set as one mesh, so its parts cannot be moved separately.
 - Tint recolours the whole model: shading comes from the model, colour from the tint.
+- The asset library is kept per browser. Another laptop starts with an empty library, and clearing site data empties it. Models sent with a client link live in server memory like the page itself (cleared on restart, 30 MB each, 300 MB in all).
 - The village hall's sizes are estimated from the court lines in one photo, and the garden's from one photo by eye, not measured on site. The photo crops are flat: the stage and its curtains have no depth up close.
 - All seed vendors, items and prices are made up.
 
