@@ -2,13 +2,12 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarHeart, CircleHelp, FolderOpen, LayoutGrid, Package, Sparkles, Wallet } from "lucide-react";
+import { CalendarHeart, CircleHelp, FolderOpen, LayoutGrid, Sparkles, Wallet } from "lucide-react";
 import { BRAND, STUDIO } from "@/lib/styles";
 
 const nav = [
   { href: "/", label: "Overview", icon: LayoutGrid, match: (p: string) => p === "/" },
   { href: "/events", label: "Events", icon: CalendarHeart, match: (p: string) => p.startsWith("/events") },
-  { href: "/items", label: "Items", icon: Package, match: (p: string) => p.startsWith("/items") },
   { href: "/assets", label: "Assets", icon: FolderOpen, match: (p: string) => p.startsWith("/assets") },
   { href: "/budgets", label: "Budgets", icon: Wallet, match: (p: string) => p.startsWith("/budgets") },
 ];

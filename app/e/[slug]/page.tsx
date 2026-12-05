@@ -131,7 +131,7 @@ export default function ProposalPage() {
       <section className="mt-6">
         <div className="relative h-[300px] overflow-hidden rounded-3xl border border-line sm:h-[440px]">
           {current === "items" ? (
-            <ItemScene space={ev.space} placements={ev.placements} items={items} />
+            <ItemScene space={ev.space} placements={ev.placements} items={items} seating={{ guests: ev.guests, chairs: ev.layout.chairs ?? ev.space.kind === "room", aisle: ev.layout.aisle }} />
           ) : current === "3d" ? (
             <VenueScene venueType={ev.venueType} guests={ev.guests} palette={theme.palette} layout={ev.layout} />
           ) : (

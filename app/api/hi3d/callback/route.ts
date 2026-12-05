@@ -9,7 +9,7 @@ import { finishSignIn } from "@/lib/hi3d/server";
  */
 export async function GET(req: NextRequest) {
   const q = req.nextUrl.searchParams;
-  const back = new URL("/assets", publicOrigin(req));
+  const back = new URL("/assets/hi3d", publicOrigin(req));
   const code = q.get("code");
   const state = q.get("state");
   if (q.get("error") || !code || !state) {

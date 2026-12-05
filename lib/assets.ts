@@ -25,6 +25,8 @@ export interface Asset {
   thumb: string | null;
   /** Shipped with the app in public/models: cannot be renamed or deleted here. */
   builtIn: boolean;
+  /** Price recorded when a GLB is added as a venue. */
+  venuePriceSen?: number;
 }
 
 export const ASSET_ID_RE = /^a-[0-9a-f]{16}$/;

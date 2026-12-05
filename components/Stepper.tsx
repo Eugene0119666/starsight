@@ -17,7 +17,7 @@ export function Stepper<S extends number>({
   onSelect: (s: S) => void;
 }) {
   return (
-    <div className={`card grid grid-cols-2 overflow-hidden ${steps.length === 5 ? "sm:grid-cols-3 lg:grid-cols-5" : "sm:grid-cols-4"}`}>
+    <div className="card grid grid-cols-3 overflow-hidden">
       {steps.map(({ title, icon: Icon }, i) => {
         const n = (i + 1) as S;
         const active = n === current;
@@ -28,7 +28,7 @@ export function Stepper<S extends number>({
             key={title}
             disabled={locked}
             onClick={() => onSelect(n)}
-            className={`flex items-center gap-3 border-b-2 px-4 py-3 text-left transition ${
+            className={`flex items-center gap-2 border-b-2 px-2 py-3 sm:gap-3 sm:px-4 text-left transition ${
               active ? "border-sage bg-sage-tint" : "border-transparent hover:bg-sage-tint/60"
             } disabled:cursor-not-allowed disabled:opacity-50`}
           >

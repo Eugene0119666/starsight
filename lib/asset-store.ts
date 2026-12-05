@@ -268,6 +268,14 @@ export async function renameAsset(id: string, name: string): Promise<void> {
   emit({ uploads: snap.uploads.map((x) => (x.id === id ? next : x)) });
 }
 
+export async function setVenuePrice(id: string, priceSen: number): Promise<void> {
+  const asset = snap.uploads.find((model) => model.id === id && model.kind === "model");
+  if (!asset) throw new AssetError("The venue’s GLB is not in Assets.");
+  const next = { ...asset, venuePriceSen: priceSen };
+  await done((await store("meta", "readwrite")).put(next));
+  emit({ uploads: snap.uploads.map((model) => model.id === id ? next : model) });
+}
+
 export async function deleteAsset(id: string): Promise<void> {
   const t = (await db()).transaction(["meta", "blobs"], "readwrite");
   t.objectStore("meta").delete(id);

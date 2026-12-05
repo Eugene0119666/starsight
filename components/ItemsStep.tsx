@@ -5,14 +5,14 @@ import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Box, Camera, Copy, MoveDown, Plus, RotateCw, Trash2 } from "lucide-react";
 import { FitBadge } from "@/components/FitBadge";
-import { ITEM_STATUS, ItemThumb, sizeText } from "@/components/ItemThumb";
+import { ItemThumb, sizeText } from "@/components/ItemThumb";
 import { Segmented } from "@/components/Segmented";
-import { SpacePlan } from "@/components/SpacePlan";
-import type { CameraView, ItemSceneHandle } from "@/components/ItemScene";
+import type { ItemSceneHandle } from "@/components/ItemScene";
 import { checkFit, clampToSpace, footprint } from "@/lib/fit";
 import { fmtSen, itemQuote } from "@/lib/quote";
 import { newId } from "@/lib/seed";
 import type { Item, Placement, Rotation, WeddingEvent } from "@/lib/types";
+import { defaultPlatform, planSeating } from "@/lib/platform-seating";
 import { kitOf } from "@/lib/venue-kit";
 import { areaCentre, areaFor, clampToArea, venueModelOf, type Area, type VenueFit } from "@/lib/venue-model";
 
@@ -24,7 +24,7 @@ const ItemScene = dynamic(() => import("@/components/ItemScene"), {
   loading: () => <div className="flex h-full items-center justify-center text-sm text-muted">Loading 3D view…</div>,
 });
 
-type PlanView = "top" | "3d";
+type PlanView = "platform" | "3d";
 
 /** Step 3: choose vendor items for this event and place them in the space. Fit is checked in cm. */
 export function ItemsStep({
@@ -40,21 +40,23 @@ export function ItemsStep({
 }) {
   const [selected, setSelected] = useState<string | null>(ev.placements[0]?.id ?? null);
   const venueUrl = venueModelOf(ev.space);
-  const [view, setView] = useState<PlanView>(venueUrl ? "3d" : "top");
-  const [cutaway, setCutaway] = useState(true);
+  const [view, setView] = useState<PlanView>("platform");
+  const [autoRotate, setAutoRotate] = useState(false);
   const [areaKey, setAreaKey] = useState<string | null>(null);
   const venue = useVenueFit(venueUrl, ev.space.widthCm);
   const fit = venue?.fit ?? null;
   /** The area new items go on, outlined in 3D. Only with a venue model. */
   const area = fit ? areaFor(fit.areas, areaKey) : null;
   const scene = useRef<ItemSceneHandle>(null);
+  const platform = area ?? defaultPlatform(ev.space, kitOf(ev.space)?.type === "garden");
+  const chairs = ev.layout.chairs ?? true;
+  const seatCount = chairs ? planSeating(platform, ev.guests, ev.layout.aisle).chairs.length : 0;
   const capture = () => {
     const shot = scene.current?.capture();
     if (shot) update({ shots: [...ev.shots, shot].slice(-6) });
   };
   const byId = new Map(items.map((i) => [i.id, i]));
-  const approved = items.filter((i) => i.status === "approved");
-  const pending = items.filter((i) => i.status !== "approved");
+  const catalogue = items.filter((item) => item.modelUrl || item.status === "approved");
   const q = itemQuote(ev, items);
   const notFitting = ev.placements.filter((p) => {
     const it = byId.get(p.itemId);
@@ -132,90 +134,57 @@ export function ItemsStep({
 
       <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_300px]">
         <div className="min-w-0">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <Segmented
-              value={view}
-              onChange={setView}
-              options={[
-                { v: "top", label: "Top view" },
-                { v: "3d", label: "3D view" },
-              ]}
-            />
-            {view === "3d" && (
-              <div className="flex flex-wrap gap-2">
-                {(
-                  [
-                    ["front", "Overview"],
-                    ["eye", ev.space.kind === "table" ? "Seated" : "Eye level"],
-                    ["top", "From above"],
-                  ] as [CameraView, string][]
-                ).map(([v, label]) => (
-                  <button key={v} type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={() => scene.current?.view(v)}>
-                    {label}
-                  </button>
-                ))}
-                <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={capture} title="Adds this view to the client page">
-                  <Camera className="h-3.5 w-3.5" /> Capture for client
+          <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+            <Segmented<PlanView> value={view} onChange={setView} options={[
+              { v: "platform", label: "3D floor" },
+              { v: "3d", label: "3D view" },
+            ]} />
+            <label className="flex items-center gap-1.5 text-sm">
+              <input type="checkbox" checked={autoRotate} onChange={(e) => setAutoRotate(e.target.checked)} /> Auto-rotate
+            </label>
+            <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={capture}>
+              <Camera className="h-3.5 w-3.5" /> Capture view for client
+            </button>
+          </div>
+          <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-canvas px-3 py-2 text-sm">
+            <label className="flex items-center gap-1.5"><input type="checkbox" checked={chairs} onChange={(e) => update({ layout: { ...ev.layout, chairs: e.target.checked } })} /> Chairs</label>
+            <label className="flex items-center gap-1.5"><input type="checkbox" checked={ev.layout.aisle} onChange={(e) => update({ layout: { ...ev.layout, aisle: e.target.checked } })} /> Aisle</label>
+            <label className="flex items-center gap-2">Guests <input className="cell w-20" type="number" min={0} max={1000} value={ev.guests} onChange={(e) => update({ guests: int(e.target.value, 0, 1000, ev.guests) })} /></label>
+            {chairs && seatCount < ev.guests && <span className="text-xs text-muted">{seatCount} seats fit in this area</span>}
+          </div>
+          <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
+            <span className="font-semibold">Platform</span>
+            {fit ? (
+              <>
+                <Segmented value={area?.key ?? ""} onChange={setAreaKey} options={fit.areas.map((a) => ({ v: a.key, label: a.label }))} />
+                <button type="button" className="btn-ghost px-3 py-1.5 text-xs" disabled={!selected} onClick={moveHere}>
+                  <MoveDown className="h-3.5 w-3.5" /> Move selected here
                 </button>
-              </div>
+              </>
+            ) : (
+              <span className={venue?.error ? "text-red-300" : "text-muted"}>{venue?.error ? "Using the estimated floor area." : venueUrl ? "Finding the main platform…" : platform.label}</span>
             )}
           </div>
-          {view === "3d" && venueUrl && (
-            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs">
-              {fit ? (
-                <>
-                  <span className="font-semibold">Place on</span>
-                  <Segmented value={area?.key ?? ""} onChange={setAreaKey} options={fit.areas.map((a) => ({ v: a.key, label: a.label }))} />
-                  <button type="button" className="btn-ghost px-3 py-1.5 text-xs" disabled={!selected} onClick={moveHere} title="Puts the selected item in the middle of this area">
-                    <MoveDown className="h-3.5 w-3.5" /> Move selected here
-                  </button>
-                  <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-muted">
-                    <input type="checkbox" checked={cutaway} onChange={(e) => setCutaway(e.target.checked)} className="accent-forest" />
-                    Cutaway
-                  </label>
-                </>
-              ) : (
-                <span className={venue?.error ? "text-red-300" : "text-muted"}>{venue?.error ? `The venue model did not load: ${venue.error}` : "Loading the venue model…"}</span>
-              )}
-            </div>
-          )}
-          {view === "top" ? (
-            <SpacePlan
+          <div className="relative h-[460px] overflow-hidden rounded-2xl border border-line" role="region" aria-label="Layout 3D editor">
+            <ItemScene
+              ref={scene}
               space={ev.space}
               placements={ev.placements}
               items={items}
               selectedId={selected}
               onSelect={setSelected}
               onMove={(id, xCm, zCm) => patch(id, { xCm, zCm })}
+              platformView={view === "platform"}
+              activeArea={area?.key ?? null}
+              autoRotate={autoRotate}
+              seating={{ guests: ev.guests, chairs, aisle: ev.layout.aisle }}
+              onRotate={byPlacement(rotate)}
+              onDuplicate={byPlacement(duplicate)}
+              onRemove={remove}
             />
-          ) : (
-            <div className="relative h-[420px] overflow-hidden rounded-2xl border border-line">
-              <ItemScene
-                ref={scene}
-                space={ev.space}
-                placements={ev.placements}
-                items={items}
-                selectedId={selected}
-                onSelect={setSelected}
-                onMove={(id, xCm, zCm) => patch(id, { xCm, zCm })}
-                cutaway={cutaway}
-                activeArea={area?.key ?? null}
-                onRotate={byPlacement(rotate)}
-                onDuplicate={byPlacement(duplicate)}
-                onRemove={remove}
-              />
-              <SelectedTag ev={ev} byId={byId} selected={selected} areaLabel={fit ? (p: Placement) => areaFor(fit.areas, p.area)?.label ?? null : null} />
-            </div>
-          )}
-          <p className="mt-2 text-xs text-muted">
-            {view === "top"
-              ? "Top view, to scale. Drag an item to move it. Each badge checks one unit of the item."
-              : venueUrl
-                ? "3D, to scale: the venue model is sized to the measured width. The walls facing you and the roof step aside as you turn the view (untick Cutaway to see it whole). New items go on the area picked in Place on, and stay on it when dragged. Use the buttons above the selected item to rotate, copy or remove it."
-                : kit
-                ? `3D, to scale. ${kit.type === "garden" ? "The dashed line on the grass is the measured area." : "The court lines are drawn at their real size (13.4 × 6.1 m)."} Drag an item to move it, drag elsewhere to look around. Each placement shows one unit.`
-                : "3D, to scale, 1 m grid. Drag an item to move it, drag elsewhere to look around. Items with a Hi3D model show the real shape; the rest are stand-ins at their size. Each placement shows one unit."}
-          </p>
+            <SelectedTag ev={ev} byId={byId} selected={selected} areaLabel={fit ? (p: Placement) => areaFor(fit.areas, p.area)?.label ?? null : null} />
+          </div>
+          {ev.shots.length > 0 && <p className="mt-2 text-xs text-muted" role="status">{ev.shots.length} captured view{ev.shots.length === 1 ? "" : "s"} for client</p>}
 
           {ev.placements.length === 0 ? (
             <div className="mt-4 rounded-2xl border border-dashed border-line bg-sage-tint/50 p-6 text-center text-sm text-muted">Add items from the catalogue on the right.</div>
@@ -237,7 +206,6 @@ export function ItemsStep({
                         <div className="mt-1.5 flex flex-wrap items-center gap-2">
                           <FitBadge result={fitRes} />
                           {fit && <span className="text-[11px] text-muted">on the {areaFor(fit.areas, p.area)?.label.toLowerCase() ?? "floor"}</span>}
-                          {it.status !== "approved" && <span className={`text-[11px] ${ITEM_STATUS[it.status].tone}`}>{ITEM_STATUS[it.status].label}</span>}
                         </div>
                       </div>
                     </div>
@@ -282,12 +250,12 @@ export function ItemsStep({
         <aside className="space-y-3">
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold">Catalogue</h3>
-            <Link href="/items/new" className="inline-flex items-center gap-1 text-xs font-semibold text-forest hover:underline">
-              <Plus className="h-3.5 w-3.5" /> New item from photo
+            <Link href="/assets/new" className="inline-flex items-center gap-1 text-xs font-semibold text-forest hover:underline">
+              <Plus className="h-3.5 w-3.5" /> Add item
             </Link>
           </div>
           <div className="divide-y divide-line rounded-2xl border border-line">
-            {approved.map((it) => {
+            {catalogue.map((it) => {
               const fitRes = checkFit(it, ev.space);
               return (
                 <div key={it.id} className="flex items-center gap-3 px-3 py-2.5">
@@ -305,30 +273,17 @@ export function ItemsStep({
                 </div>
               );
             })}
-            {approved.length === 0 && <div className="px-3 py-4 text-sm text-muted">No approved items yet.</div>}
+            {catalogue.length === 0 && <div className="px-3 py-4 text-sm text-muted">No items to place yet.</div>}
           </div>
-          {pending.length > 0 && (
-            <div className="rounded-2xl border border-line bg-canvas px-3 py-2.5 text-xs text-muted">
-              <div className="font-semibold text-ink">Not ready to place</div>
-              {pending.map((it) => (
-                <Link key={it.id} href={`/items/${it.id}`} className="mt-1 flex justify-between gap-2 hover:text-ink">
-                  <span className="truncate">{it.name}</span>
-                  <span className={ITEM_STATUS[it.status].tone}>{ITEM_STATUS[it.status].label}</span>
-                </Link>
-              ))}
-            </div>
-          )}
-          <Link href="/items" className="block text-xs font-semibold text-forest hover:underline">
-            Manage the catalogue →
+          <Link href="/assets" className="block text-xs font-semibold text-forest hover:underline">
+            Open Assets →
           </Link>
         </aside>
       </div>
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted">{notFitting > 0 ? "Some items do not fit. Move, rotate or remove them before sending." : "Every placed item fits."}</p>
-        <button className="btn-primary" onClick={next}>
-          Continue to layout <ArrowRight className="h-4 w-4" />
-        </button>
+        <button type="button" className="btn-primary" onClick={next}>Continue to quote <ArrowRight className="h-4 w-4" /></button>
       </div>
     </section>
   );
