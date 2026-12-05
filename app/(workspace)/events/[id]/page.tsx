@@ -25,6 +25,7 @@ import {
   RotateCcw,
   Send,
   Sparkles,
+  Wand2,
   Trash2,
   TriangleAlert,
   Wallet,
@@ -36,6 +37,8 @@ import { Swatches, fmtDate } from "@/components/EventCards";
 import { PaletteEditor } from "@/components/PaletteEditor";
 import { ItemsStep } from "@/components/ItemsStep";
 import { RoomFromPhotos } from "@/components/RoomFromPhotos";
+import { SceneFromPhotos } from "@/components/SceneFromPhotos";
+import { Hi3dMakeModel, venueSubject } from "@/components/Hi3dMakeModel";
 import { SaveTemplateButton } from "@/components/Templates";
 import { Segmented } from "@/components/Segmented";
 import { AssetPicker, useUpload } from "@/components/AssetPicker";
@@ -459,6 +462,8 @@ function VenueModelPanel({ sp, model, eventId, name: venueName, update }: { sp: 
   const lib = useAssets();
   const [picking, setPicking] = useState(false);
   const [fromPhotos, setFromPhotos] = useState(false);
+  const [withClaude, setWithClaude] = useState(false);
+  const [withHi3d, setWithHi3d] = useState(false);
   const [state, setState] = useState<{ key: string; fit: VenueFit | null; error: string | null } | null>(null);
   const key = `${model}|${sp.widthCm}`;
   useEffect(() => {
@@ -500,8 +505,29 @@ function VenueModelPanel({ sp, model, eventId, name: venueName, update }: { sp: 
               <Camera className="h-3.5 w-3.5" /> Build from photos
             </button>
           )}
+          {!withClaude && (
+            <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={() => setWithClaude(true)}>
+              <Sparkles className="h-3.5 w-3.5" /> Build with Claude vision
+            </button>
+          )}
+          {!withHi3d && (
+            <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={() => setWithHi3d(true)}>
+              <Wand2 className="h-3.5 w-3.5" /> Make with Hi3D
+            </button>
+          )}
         </div>
       </div>
+      {withClaude && <SceneFromPhotos draftKey={eventId} sp={sp} name={venueName} onBuilt={(ref) => update({ space: { ...sp, venueModel: ref } })} onClose={() => setWithClaude(false)} />}
+      {withHi3d && (
+        <div className="mt-3">
+          <div className="mb-1 flex justify-end">
+            <button type="button" className="text-muted hover:text-ink" onClick={() => setWithHi3d(false)}>
+              Close Hi3D
+            </button>
+          </div>
+          <Hi3dMakeModel subject={venueSubject(eventId, venueName, sp)} onModel={(ref) => update({ space: { ...sp, venueModel: ref } })} />
+        </div>
+      )}
       {fromPhotos && <RoomFromPhotos draftKey={eventId} sp={sp} name={venueName} onBuilt={(ref) => update({ space: { ...sp, venueModel: ref } })} onClose={() => setFromPhotos(false)} />}
       {!now && <p className="mt-2 text-muted">Reading the model…</p>}
       {now?.error && <p className="mt-2 text-red-300">This model cannot be used as a venue: {now.error}</p>}
