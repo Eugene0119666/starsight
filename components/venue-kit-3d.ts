@@ -1,0 +1,643 @@
+import * as THREE from "three";
+import { loadModel } from "@/lib/glb";
+import { courtLines, gardenLayout, kitParts, roofRiseCm, type GardenKit, type HallKit, type KitPart, type VenueKit } from "@/lib/venue-kit";
+import type { Space } from "@/lib/types";
+
+/**
+ * Draws a venue kit (lib/venue-kit) in three.js, 1 unit = 1 m, same axes as ItemScene: the back of the room is at −z,
+ * the guests at +z. Everything is plain geometry at the measured size, with a photo crop as texture where the kit
+ * has one; nothing costs Hi3D credits unless a kit element is given a model.
+ */
+
+export interface BuiltKit {
+  group: THREE.Group;
+  /** Roof trusses and lights: ItemScene hides them while the camera is above the walls, so the overview is not blocked. */
+  trusses: THREE.Group;
+  /** Top of the walls in metres (Infinity outdoors). */
+  eaves: number;
+  dispose: () => void;
+}
+
+type Owned = THREE.BufferGeometry | THREE.Material | THREE.Texture;
+
+interface Kit3D {
+  keep: <T extends Owned>(x: T) => T;
+  std: (color: string, roughness?: number) => THREE.MeshStandardMaterial;
+  /** Load a photo texture; the material shows its own colour until it arrives, and keeps it if the file is missing. */
+  photo: (url: string, mat: THREE.MeshStandardMaterial) => void;
+  isDisposed: () => boolean;
+  invalidate: () => void;
+}
+
+export function buildKit(kit: VenueKit, space: Space, invalidate: () => void): BuiltKit {
+  const owned: Owned[] = [];
+  let disposed = false;
+  const keep = <T extends Owned>(x: T) => (owned.push(x), x);
+  const loader = new THREE.TextureLoader();
+  const k: Kit3D = {
+    keep,
+    std: (color, roughness = 0.9) => keep(new THREE.MeshStandardMaterial({ color, roughness })),
+    photo: (url, mat) => {
+      loader.load(
+        url,
+        (tex) => {
+          if (disposed) return tex.dispose();
+          keep(tex);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.anisotropy = 8;
+          mat.map = tex;
+          mat.color.set("#ffffff");
+          mat.needsUpdate = true;
+          invalidate();
+        },
+        undefined,
+        () => {
+          /* keep the plain colour */
+        },
+      );
+    },
+    isDisposed: () => disposed,
+    invalidate,
+  };
+  const built = kit.type === "garden" ? buildGarden(kit, space, k) : buildHall(kit, space, k);
+  return {
+    ...built,
+    dispose: () => {
+      disposed = true;
+      for (const o of owned) o.dispose();
+    },
+  };
+}
+
+/* ═════════ hall ═════════ */
+
+function buildHall(kit: HallKit, space: Space, k: Kit3D): Omit<BuiltKit, "dispose"> {
+  const { keep, std } = k;
+  const W = space.widthCm / 100;
+  const D = space.depthCm / 100;
+  const H = space.heightCm / 100;
+  const rise = roofRiseCm(kit, space) / 100;
+  const group = new THREE.Group();
+  const trusses = new THREE.Group();
+  group.add(trusses);
+  const c = kit.colours;
+
+  /* floor: boards along the hall, then the court lines at their real size */
+  const boards = keep(boardTexture(c.floor));
+  boards.repeat.set(W / BOARD_TILE_M, D / BOARD_TILE_M);
+  const floor = new THREE.Mesh(keep(new THREE.PlaneGeometry(W, D)), keep(new THREE.MeshStandardMaterial({ map: boards, roughness: 0.5 })));
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  group.add(floor);
+  const lineMat = std(c.line, 0.7);
+  for (const l of courtLines(space)) {
+    const m = new THREE.Mesh(keep(new THREE.PlaneGeometry(l.wCm / 100, l.dCm / 100)), lineMat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.set(l.xCm / 100, 0.003, -l.zCm / 100);
+    m.receiveShadow = true;
+    group.add(m);
+  }
+
+  /* walls: left, right and the open front. The back is the stage end element. */
+  const wallMat = std(c.wall, 1);
+  const dadoMat = std(c.dado, 1);
+  const skirtMat = std(c.skirting, 0.8);
+  const DADO = Math.min(0.95, H * 0.3);
+  const SKIRT = 0.14;
+  const wall = (len: number) => {
+    const g = new THREE.Group();
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, y: number, z = 0) => {
+      const m = new THREE.Mesh(keep(geo), mat);
+      m.position.set(0, y, z);
+      m.receiveShadow = true;
+      g.add(m);
+    };
+    add(new THREE.PlaneGeometry(len, H - DADO), wallMat, DADO + (H - DADO) / 2);
+    add(new THREE.PlaneGeometry(len, DADO - SKIRT), dadoMat, SKIRT + (DADO - SKIRT) / 2);
+    add(new THREE.BoxGeometry(len, 0.05, 0.03), skirtMat, DADO, 0.015); // dado rail
+    add(new THREE.BoxGeometry(len, SKIRT, 0.025), skirtMat, SKIRT / 2, 0.0125);
+    return g;
+  };
+  const left = wall(D);
+  left.position.x = -W / 2;
+  left.rotation.y = Math.PI / 2;
+  const right = wall(D);
+  right.position.x = W / 2;
+  right.rotation.y = -Math.PI / 2;
+  const front = wall(W);
+  front.position.z = D / 2;
+  front.rotation.y = Math.PI;
+  group.add(left, right, front);
+
+  /* roof: two slopes of boards running along the hall, and the front gable, facing inwards only */
+  const planks = keep(plankTexture(c.roof));
+  planks.repeat.set(1 / PLANK_TILE_M, 1 / PLANK_TILE_M);
+  // the underside of a roof gets light bounced off the floor, which the scene's lights do not do: glow a little instead
+  const roof = keep(new THREE.MeshStandardMaterial({ map: planks, roughness: 0.85, emissive: c.roof, emissiveIntensity: 0.22 }));
+  const x = W / 2;
+  const z = D / 2;
+  const top = H + rise;
+  const L = Math.hypot(x, rise);
+  const quad = (pts: number[], uv: number[], mat: THREE.Material) => {
+    const geo = keep(new THREE.BufferGeometry());
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(pts, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    geo.computeVertexNormals();
+    group.add(new THREE.Mesh(geo, mat));
+  };
+  // u runs along the hall, v up the slope (metres)
+  // prettier-ignore
+  quad([-x, H, z,  0, top, -z,  0, top, z,   -x, H, z,  -x, H, -z,  0, top, -z], [z, 0, -z, L, z, L,  z, 0, -z, 0, -z, L], roof); // left slope
+  // prettier-ignore
+  quad([x, H, z,  0, top, z,  0, top, -z,   x, H, z,  0, top, -z,  x, H, -z], [z, 0, z, L, -z, L,  z, 0, -z, L, -z, 0], roof); // right slope
+  quad([-x, H, z, 0, top, z, x, H, z], [0, 0, 0, 0, 0, 0], wallMat); // front gable
+
+  /* the pieces: a Hi3D model if the kit has one, else shapes with the photo crop, else plain shapes */
+  for (const part of kitParts(kit, space)) {
+    const holder = new THREE.Group();
+    holder.position.set(part.xCm / 100, part.yCm / 100, -part.zCm / 100);
+    holder.rotation.y = (-part.rotationDeg * Math.PI) / 180;
+    const stand = hallPiece(kit, part, k);
+    holder.add(stand);
+    (part.element === "truss" ? trusses : group).add(holder);
+    const url = kit.elements[part.element].modelUrl;
+    if (url) swapInModel(url, part, holder, stand, k);
+  }
+
+  hallDressing(kit, space, group, trusses, k);
+  return { group, trusses, eaves: H };
+}
+
+/** Replace a piece's shapes with its Hi3D model once the file is in, sized to the piece's place. */
+function swapInModel(url: string, part: KitPart, holder: THREE.Group, stand: THREE.Object3D, k: Kit3D) {
+  loadModel(url)
+    .then(({ scene, box }) => {
+      if (k.isDisposed()) return;
+      const size = box.getSize(new THREE.Vector3());
+      if (!(size.x > 0 && size.y > 0)) return;
+      const centre = box.getCenter(new THREE.Vector3());
+      const sx = part.widthCm / 100 / size.x;
+      const sy = part.heightCm / 100 / size.y;
+      const inner = new THREE.Group();
+      // "stretch" fills the place it has to close; depth follows the width so the piece keeps its thickness
+      if (part.fit === "height") inner.scale.setScalar(sy);
+      else inner.scale.set(sx, sy, sx);
+      const model = scene.clone(true); // shares the cached geometry and materials; nothing here to dispose
+      model.position.set(-centre.x, -box.min.y, part.anchor === "front" ? -box.max.z : part.anchor === "back" ? -box.min.z : -centre.z);
+      inner.add(model);
+      holder.remove(stand);
+      holder.add(inner);
+      k.invalidate();
+    })
+    .catch(() => {
+      /* keep the shapes */
+    });
+}
+
+function hallPiece(kit: HallKit, part: KitPart, k: Kit3D): THREE.Group {
+  const { keep, std } = k;
+  const g = new THREE.Group();
+  const w = part.widthCm / 100;
+  const h = part.heightCm / 100;
+  const box = (mat: THREE.Material, bw: number, bh: number, bd: number, x: number, y: number, z: number, rotZ = 0) => {
+    const m = new THREE.Mesh(keep(new THREE.BoxGeometry(bw, bh, bd)), mat);
+    m.position.set(x, y, z);
+    m.rotation.z = rotZ;
+    g.add(m);
+    return m;
+  };
+  const c = kit.colours;
+  const photoUrl = kit.elements[part.element].photoUrl;
+
+  if (part.element === "truss") {
+    // local frame: centred, base at the top of the walls
+    const mat = std(c.timber, 0.85);
+    const t = 0.18;
+    box(mat, w, t, t * 1.2, 0, t / 2, 0);
+    box(mat, t * 0.9, h, t, 0, h / 2, 0);
+    const len = Math.hypot(w / 2, h);
+    const a = Math.atan2(h, w / 2);
+    box(mat, len, t, t, -w / 4, h / 2, 0, a);
+    box(mat, len, t, t, w / 4, h / 2, 0, -a);
+    // tension rods from the post to the middle of each rafter, as in the photo
+    const rod = std("#c9b48a", 0.4);
+    const rl = Math.hypot(w / 4, h / 2);
+    box(rod, rl, 0.02, 0.02, -w / 8, h / 4, 0, Math.atan2(h / 2, w / 4));
+    box(rod, rl, 0.02, 0.02, w / 8, h / 4, 0, -Math.atan2(h / 2, w / 4));
+    return g;
+  }
+
+  if (part.element === "window") {
+    // local frame: back on the wall at z = 0, coming into the room
+    if (photoUrl) {
+      const mat = std(c.wall, 1); // as rough as the wall, so the crop's edge melts into it
+      const pane = new THREE.Mesh(keep(new THREE.PlaneGeometry(w, h)), mat);
+      pane.position.set(0, h / 2, 0.012);
+      g.add(pane);
+      k.photo(photoUrl, mat);
+      box(std(c.skirting, 0.7), w * 0.7, 0.04, 0.08, 0, 0.02, 0.04); // sill
+      return g;
+    }
+    box(std("#f4f1e8", 0.6), w, h, 0.06, 0, h / 2, 0.03);
+    box(std("#cfe3ea", 0.2), w - 0.16, h - 0.16, 0.02, 0, h / 2, 0.065);
+    const curtain = std("#8b6a3b", 1);
+    box(curtain, w * 0.2, h + 0.1, 0.05, -w * 0.45, h / 2 - 0.03, 0.1);
+    box(curtain, w * 0.2, h + 0.1, 0.05, w * 0.45, h / 2 - 0.03, 0.1);
+    return g;
+  }
+
+  // stage end. Local frame: front face at z = 0, the stage goes back from there.
+  const rise = roofRiseCm(kit, { widthCm: part.widthCm }) / 100;
+  const eaves = h - rise;
+  // timber panelling fills the gable above the walls, as in the photo
+  const pine = keep(boardTexture("#b9773a"));
+  pine.repeat.set(1 / BOARD_TILE_M, 1 / BOARD_TILE_M);
+  const gable = new THREE.Shape([new THREE.Vector2(-w / 2, eaves), new THREE.Vector2(w / 2, eaves), new THREE.Vector2(0, h)]);
+  g.add(new THREE.Mesh(keep(new THREE.ShapeGeometry(gable)), keep(new THREE.MeshStandardMaterial({ map: pine, roughness: 0.7 }))));
+
+  if (photoUrl) {
+    // the real end wall from the photo: stage, curtains, doors, speakers and exit signs
+    const mat = std(c.wall, 0.8);
+    const wallPhoto = new THREE.Mesh(keep(new THREE.PlaneGeometry(w, eaves)), mat);
+    wallPhoto.position.set(0, eaves / 2, 0);
+    wallPhoto.receiveShadow = true;
+    g.add(wallPhoto);
+    k.photo(photoUrl, mat);
+    box(std(c.timber, 0.8), w, 0.12, 0.08, 0, eaves, 0.04); // beam where the wall meets the gable
+    return g;
+  }
+
+  const ow = w * 0.5; // stage opening
+  const y0 = eaves * 0.28;
+  const y1 = eaves * 0.86;
+  const shape = new THREE.Shape([new THREE.Vector2(-w / 2, 0), new THREE.Vector2(w / 2, 0), new THREE.Vector2(w / 2, eaves), new THREE.Vector2(-w / 2, eaves)]);
+  shape.holes.push(new THREE.Path([new THREE.Vector2(-ow / 2, y0), new THREE.Vector2(-ow / 2, y1), new THREE.Vector2(ow / 2, y1), new THREE.Vector2(ow / 2, y0)]));
+  g.add(new THREE.Mesh(keep(new THREE.ShapeGeometry(shape)), std(c.wall, 1)));
+  const wood = std("#b98a4e", 0.8);
+  box(wood, ow + 0.2, y0, 0.06, 0, y0 / 2, 0.03); // stage front
+  box(std("#141210", 1), ow, y1 - y0, 0.02, 0, (y0 + y1) / 2, -1.2); // dark stage behind
+  box(std("#2a2622", 1), ow, 0.02, 1.2, 0, y0, -0.6); // stage floor
+  const curtain = std("#8c1f24", 0.95);
+  box(curtain, ow * 0.44, y1 - y0, 0.12, -ow * 0.28, (y0 + y1) / 2, -0.12);
+  box(curtain, ow * 0.44, y1 - y0, 0.12, ow * 0.28, (y0 + y1) / 2, -0.12);
+  const doorX = ow / 2 + (w / 2 - ow / 2) * 0.5;
+  box(wood, 0.85, 2, 0.05, -doorX, 1, 0.025);
+  box(wood, 0.85, 2, 0.05, doorX, 1, 0.025);
+  return g;
+}
+
+/** What else the photo shows on the walls and roof: strip lights, the noticeboard, a side doorway and a heater. */
+function hallDressing(kit: HallKit, space: Space, group: THREE.Group, roofGroup: THREE.Group, k: Kit3D) {
+  const { keep, std } = k;
+  const W = space.widthCm / 100;
+  const D = space.depthCm / 100;
+  const H = space.heightCm / 100;
+  const rise = roofRiseCm(kit, space) / 100;
+  const bays = Math.max(1, Math.round(space.depthCm / kit.bayCm));
+  const bay = D / bays;
+
+  // strip lights on both roof slopes, one per bay, a third of the way up
+  const tubeMat = keep(new THREE.MeshStandardMaterial({ color: "#ffffff", emissive: "#fff6e0", emissiveIntensity: 1.6 }));
+  const tubeGeo = keep(new THREE.BoxGeometry(0.07, 0.07, 1.2));
+  const tubes = new THREE.InstancedMesh(tubeGeo, tubeMat, bays * 2);
+  const m = new THREE.Matrix4();
+  let n = 0;
+  for (let i = 0; i < bays; i++) {
+    for (const s of [-1, 1]) {
+      const f = 0.33;
+      m.makeTranslation(s * (W / 2) * (1 - f), H + rise * f - 0.08, -D / 2 + (i + 0.5) * bay);
+      tubes.setMatrixAt(n++, m);
+    }
+  }
+  roofGroup.add(tubes);
+
+  // noticeboard near the front of the right wall, facing into the room
+  if (D > 4 && H > 2.6) {
+    const board = new THREE.Group();
+    board.position.set(W / 2 - 0.02, 1.75, D / 2 - Math.min(2.4, D * 0.18));
+    board.rotation.y = -Math.PI / 2;
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number) => {
+      const mesh = new THREE.Mesh(keep(geo), mat);
+      mesh.position.set(x, y, z);
+      board.add(mesh);
+    };
+    add(new THREE.BoxGeometry(1.9, 1.2, 0.03), std("#8a5a2c", 0.8), 0, 0, 0);
+    add(new THREE.BoxGeometry(1.8, 1.1, 0.02), std("#c8965a", 1), 0, 0, 0.01);
+    const papers = ["#ffffff", "#f6f1e3", "#ffffff", "#fde2e2", "#ffffff", "#e8f1fb", "#ffffff", "#fff7d6"];
+    papers.forEach((col, i) => {
+      const px = -0.7 + (i % 4) * 0.45 + ((i * 37) % 7) * 0.012;
+      const py = 0.25 - Math.floor(i / 4) * 0.5 + ((i * 53) % 5) * 0.02;
+      add(new THREE.PlaneGeometry(0.28, 0.36), std(col, 0.9), px, py, 0.025);
+    });
+    group.add(board);
+  }
+
+  // side doorway towards the back of the right wall
+  if (D > 6) {
+    const door = new THREE.Group();
+    door.position.set(W / 2 - 0.01, 0, -D / 2 + bay * 1.4);
+    door.rotation.y = -Math.PI / 2;
+    const recess = new THREE.Mesh(keep(new THREE.PlaneGeometry(1.05, 2.25)), std("#b38b47", 1));
+    recess.position.set(0, 1.125, 0.005);
+    door.add(recess);
+    const frame = std(kit.colours.skirting, 0.8);
+    for (const [fx, fw, fy, fh] of [
+      [-0.56, 0.08, 1.15, 2.3],
+      [0.56, 0.08, 1.15, 2.3],
+      [0, 1.2, 2.3, 0.08],
+    ]) {
+      const f = new THREE.Mesh(keep(new THREE.BoxGeometry(fw, fh, 0.04)), frame);
+      f.position.set(fx, fy, 0.02);
+      door.add(f);
+    }
+    group.add(door);
+  }
+
+  // heater under the first window on the left wall
+  const heater = new THREE.Mesh(keep(new THREE.BoxGeometry(0.12, 0.45, 0.9)), std("#4a3a2a", 0.6));
+  heater.position.set(-W / 2 + 0.08, 0.3, D / 2 - bay * 0.5 - 0.9);
+  group.add(heater);
+}
+
+/* ═════════ garden ═════════ */
+
+function buildGarden(kit: GardenKit, space: Space, k: Kit3D): Omit<BuiltKit, "dispose"> {
+  const { keep, std } = k;
+  const group = new THREE.Group();
+  const trusses = new THREE.Group(); // nothing overhead outdoors
+  group.add(trusses);
+  const c = kit.colours;
+  const layout = gardenLayout(kit, space);
+  const rx = layout.oval.rxCm / 100;
+  const rz = layout.oval.rzCm / 100;
+  const reach = Math.max(rx, rz) + (kit.bedCm + 900) / 100;
+
+  /* sky: a gradient dome with a few clouds */
+  const skyGeo = keep(new THREE.SphereGeometry(160, 32, 16));
+  const top = new THREE.Color(c.skyTop);
+  const horizon = new THREE.Color(c.skyHorizon);
+  const pos = skyGeo.getAttribute("position");
+  const cols: number[] = [];
+  const tmp = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const t = Math.max(0, Math.min(1, pos.getY(i) / 90));
+    tmp.copy(horizon).lerp(top, Math.pow(t, 0.6));
+    cols.push(tmp.r, tmp.g, tmp.b);
+  }
+  skyGeo.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
+  const sky = new THREE.Mesh(skyGeo, keep(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide, depthWrite: false })));
+  sky.renderOrder = -1;
+  group.add(sky);
+  const rnd = lcg(11);
+  const puffs = 7 * 6;
+  const cloud = new THREE.InstancedMesh(keep(new THREE.SphereGeometry(1, 14, 10)), keep(new THREE.MeshBasicMaterial({ color: "#ffffff", transparent: true, opacity: 0.92, depthWrite: false })), puffs);
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const s = new THREE.Vector3();
+  const p = new THREE.Vector3();
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2 + rnd() * 0.5;
+    const cx = Math.cos(a) * 110;
+    const cz = Math.sin(a) * 110;
+    const cy = 30 + rnd() * 25;
+    for (let j = 0; j < 6; j++) {
+      const r = 5 + rnd() * 6;
+      m.compose(p.set(cx + (j - 2.5) * 6 + rnd() * 3, cy + rnd() * 3, cz + rnd() * 5), q, s.set(r * 1.6, r * 0.7, r));
+      cloud.setMatrixAt(i * 6 + j, m);
+    }
+  }
+  group.add(cloud);
+
+  /* ground, then the lawn with mowing stripes */
+  const ground = new THREE.Mesh(keep(new THREE.CircleGeometry(reach + 40, 64)), std(c.ground, 1));
+  ground.rotation.x = -Math.PI / 2;
+  ground.position.y = -0.01;
+  ground.receiveShadow = true;
+  group.add(ground);
+  const stripes = keep(stripeTexture(c.lawn, c.lawnStripe));
+  stripes.repeat.set((2 * rx) / 3, 1);
+  const lawn = new THREE.Mesh(keep(new THREE.CircleGeometry(1, 96)), keep(new THREE.MeshStandardMaterial({ map: stripes, roughness: 1 })));
+  lawn.rotation.x = -Math.PI / 2;
+  lawn.scale.set(rx, rz, 1);
+  lawn.receiveShadow = true;
+  group.add(lawn);
+
+  /* the flower bed: a band of dark soil round the lawn */
+  const segs = 160;
+  const bedPts: number[] = [];
+  const outer = (kit.bedCm + 25) / 100;
+  for (let i = 0; i <= segs; i++) {
+    const a = (i / segs) * Math.PI * 2;
+    const ex = rx * Math.cos(a);
+    const ez = rz * Math.sin(a);
+    const nx = Math.cos(a) / rx;
+    const nz = Math.sin(a) / rz;
+    const nn = Math.hypot(nx, nz);
+    bedPts.push(ex, 0.004, -ez, ex + (nx / nn) * outer, 0.004, -(ez + (nz / nn) * outer));
+  }
+  const bedIdx: number[] = [];
+  for (let i = 0; i < segs; i++) {
+    const a0 = i * 2;
+    bedIdx.push(a0, a0 + 2, a0 + 1, a0 + 1, a0 + 2, a0 + 3);
+  }
+  const bedGeo = keep(new THREE.BufferGeometry());
+  bedGeo.setAttribute("position", new THREE.Float32BufferAttribute(bedPts, 3));
+  bedGeo.setIndex(bedIdx);
+  bedGeo.computeVertexNormals();
+  if (bedGeo.getAttribute("normal").getY(0) < 0) bedGeo.index!.array.reverse();
+  bedGeo.computeVertexNormals();
+  const soil = new THREE.Mesh(bedGeo, std("#4a3526", 1));
+  soil.receiveShadow = true;
+  group.add(soil);
+
+  /* paving stones */
+  const stoneMesh = new THREE.InstancedMesh(keep(new THREE.BoxGeometry(1, 1, 1)), std("#ffffff", 0.95), layout.stones.length);
+  const stoneCol = new THREE.Color(c.stone);
+  layout.stones.forEach((st, i) => {
+    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), (-st.rotationDeg * Math.PI) / 180);
+    m.compose(p.set(st.xCm / 100, 0.02, -st.zCm / 100), q, s.set(st.wCm / 100, 0.04, st.dCm / 100));
+    stoneMesh.setMatrixAt(i, m);
+    stoneMesh.setColorAt(i, tmp.copy(stoneCol).offsetHSL(0, 0, (rnd() - 0.5) * 0.08));
+  });
+  stoneMesh.receiveShadow = true;
+  group.add(stoneMesh);
+
+  /* plants, one instanced mesh per shape so a full garden is a handful of draw calls */
+  const flowers = layout.plants.filter((pl) => pl.kind === "flower");
+  const shrubs = layout.plants.filter((pl) => pl.kind === "shrub");
+  const trees = layout.plants.filter((pl) => pl.kind === "tree");
+  const blob = keep(new THREE.IcosahedronGeometry(0.5, 2));
+  const mound = keep(new THREE.IcosahedronGeometry(0.5, 1));
+  const petal = keep(new THREE.IcosahedronGeometry(0.5, 0));
+  const leafMat = std("#ffffff", 0.95);
+  const bloomMat = std("#ffffff", 0.7);
+  const yAxis = new THREE.Vector3(0, 1, 0);
+  const isLeaf = (col: string) => c.leaf.includes(col);
+
+  // blooms are small dots on a green mound, as a bed of flowers looks from a few metres away
+  const PER_CLUMP = 5;
+  const PER_SHRUB = 16;
+  const flowering = shrubs.filter((sh) => !isLeaf(sh.colour));
+  const bloom = new THREE.InstancedMesh(petal, bloomMat, flowers.length * PER_CLUMP + flowering.length * PER_SHRUB);
+  let b = 0;
+  /** Scatter dots over the top of an ellipsoid at (x, cy, z) with half-sizes rx, ry. */
+  const dots = (x: number, cy: number, z: number, rx: number, ry: number, n: number, size: number, colour: string, spread: number) => {
+    for (let j = 0; j < n; j++) {
+      const a = rnd() * Math.PI * 2;
+      const r = Math.sqrt(rnd()) * spread;
+      const y = cy + ry * Math.sqrt(Math.max(0, 1 - r * r)) * 0.96;
+      const ds = size * (0.8 + rnd() * 0.4);
+      q.setFromAxisAngle(yAxis, rnd() * Math.PI);
+      m.compose(p.set(x + Math.cos(a) * r * rx, y, z + Math.sin(a) * r * rx), q, s.set(ds, ds * 0.8, ds));
+      bloom.setMatrixAt(b, m);
+      bloom.setColorAt(b++, tmp.set(colour).offsetHSL(0, -0.04, (rnd() - 0.5) * 0.1));
+    }
+  };
+
+  const base = new THREE.InstancedMesh(mound, leafMat, flowers.length);
+  flowers.forEach((f, i) => {
+    const w = f.wCm / 100;
+    const h = f.hCm / 100;
+    const x = f.xCm / 100;
+    const z = -f.zCm / 100;
+    const rx = w * 0.55;
+    const ry = h * 0.4;
+    const cy = h * 0.3;
+    q.setFromAxisAngle(yAxis, rnd() * Math.PI);
+    m.compose(p.set(x, cy, z), q, s.set(rx * 2, ry * 2, rx * 2 * (0.85 + rnd() * 0.3)));
+    base.setMatrixAt(i, m);
+    base.setColorAt(i, tmp.set(c.leaf[i % c.leaf.length]));
+    dots(x, cy, z, rx, ry, PER_CLUMP, w * 0.3, f.colour, 0.7);
+  });
+  base.receiveShadow = true;
+  group.add(base);
+
+  // shrubs: two overlapping mounds of leaves; some covered in flowers like the azaleas in the photo
+  const shrubMesh = new THREE.InstancedMesh(blob, leafMat, shrubs.length * 2);
+  shrubs.forEach((sh, i) => {
+    const w = sh.wCm / 100;
+    const h = sh.hCm / 100;
+    const x = sh.xCm / 100;
+    const z = -sh.zCm / 100;
+    const leaf = isLeaf(sh.colour) ? sh.colour : c.leaf[i % c.leaf.length];
+    for (let j = 0; j < 2; j++) {
+      const k = j === 0 ? 1 : 0.7;
+      const ox = j === 0 ? 0 : (rnd() - 0.5) * w * 0.7;
+      q.setFromAxisAngle(yAxis, rnd() * Math.PI);
+      m.compose(p.set(x + ox, h * 0.46 * k, z + (j === 0 ? 0 : (rnd() - 0.5) * w * 0.4)), q, s.set(w * k, h * k, w * k * (0.85 + rnd() * 0.3)));
+      shrubMesh.setMatrixAt(i * 2 + j, m);
+      shrubMesh.setColorAt(i * 2 + j, tmp.set(leaf).offsetHSL(0, 0, j * 0.03));
+    }
+    if (!isLeaf(sh.colour)) dots(x, h * 0.46, z, w / 2, h / 2, PER_SHRUB, Math.min(0.2, w * 0.13), sh.colour, 0.92);
+  });
+  shrubMesh.castShadow = true;
+  bloom.count = b;
+  group.add(shrubMesh, bloom);
+
+  const trunk = new THREE.InstancedMesh(keep(new THREE.CylinderGeometry(0.5, 0.65, 1, 8)), std(c.trunk, 1), trees.length);
+  const crown = new THREE.InstancedMesh(blob, leafMat, trees.length * 3);
+  trees.forEach((t, i) => {
+    const h = t.hCm / 100;
+    const w = t.wCm / 100;
+    const th = h * 0.45;
+    const tx = t.xCm / 100;
+    const tz = -t.zCm / 100;
+    m.compose(p.set(tx, th / 2, tz), q.identity(), s.set(0.32, th, 0.32));
+    trunk.setMatrixAt(i, m);
+    for (let j = 0; j < 3; j++) {
+      const ox = (j - 1) * w * 0.28;
+      const oy = th + (h - th) * (0.42 + (j === 1 ? 0.18 : 0));
+      const size = w * (j === 1 ? 0.85 : 0.65);
+      m.compose(p.set(tx + ox, oy, tz + (rnd() - 0.5) * w * 0.3), q.identity(), s.set(size, (h - th) * (j === 1 ? 0.9 : 0.7), size));
+      crown.setMatrixAt(i * 3 + j, m);
+      crown.setColorAt(i * 3 + j, tmp.set(t.colour).offsetHSL(0, 0, (j - 1) * 0.03));
+    }
+  });
+  trunk.castShadow = crown.castShadow = true;
+  group.add(trunk, crown);
+
+  return { group, trusses, eaves: Infinity };
+}
+
+/* ═════════ textures drawn in code ═════════ */
+
+/** One floor-board texture tile covers this many metres: 16 boards of 8 cm. */
+const BOARD_TILE_M = 1.28;
+/** One roof-board tile: 16 boards of 10 cm. */
+const PLANK_TILE_M = 1.6;
+
+/** Small fixed-seed generator, so textures and clouds come out the same every time. */
+function lcg(seed: number) {
+  let s = seed;
+  return () => ((s = (s * 16807) % 2147483647) - 1) / 2147483646;
+}
+
+function canvas(n: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+  const cv = document.createElement("canvas");
+  cv.width = cv.height = n;
+  return [cv, cv.getContext("2d")!];
+}
+
+function finish(cv: HTMLCanvasElement): THREE.CanvasTexture {
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
+  return tex;
+}
+
+function boardTexture(color: string): THREE.CanvasTexture {
+  const n = 512;
+  const [cv, g] = canvas(n);
+  const hsl = { h: 0, s: 0, l: 0 };
+  new THREE.Color(color).getHSL(hsl);
+  const rnd = lcg(7);
+  const bw = n / 16;
+  for (let i = 0; i < 16; i++) {
+    let y = -rnd() * n * 0.5;
+    while (y < n) {
+      const len = n * (0.35 + rnd() * 0.4);
+      g.fillStyle = `#${new THREE.Color().setHSL(hsl.h, hsl.s, hsl.l + (rnd() - 0.5) * 0.07).getHexString()}`;
+      g.fillRect(i * bw, y, bw, len);
+      g.fillStyle = "rgba(60,35,10,0.28)";
+      g.fillRect(i * bw, y + len - 1, bw, 1); // board end
+      y += len;
+    }
+    g.fillStyle = "rgba(60,35,10,0.22)";
+    g.fillRect(i * bw, 0, 1, n); // gap between boards
+  }
+  return finish(cv);
+}
+
+/** Boards running along the texture's u, a dark groove between each. */
+function plankTexture(color: string): THREE.CanvasTexture {
+  const n = 256;
+  const [cv, g] = canvas(n);
+  const hsl = { h: 0, s: 0, l: 0 };
+  new THREE.Color(color).getHSL(hsl);
+  const rnd = lcg(5);
+  const bh = n / 16;
+  for (let i = 0; i < 16; i++) {
+    g.fillStyle = `#${new THREE.Color().setHSL(hsl.h, hsl.s, hsl.l + (rnd() - 0.5) * 0.06).getHexString()}`;
+    g.fillRect(0, i * bh, n, bh);
+    g.fillStyle = "rgba(30,12,4,0.45)";
+    g.fillRect(0, i * bh, n, 1.5);
+  }
+  return finish(cv);
+}
+
+/** Two shades of grass in bands, like a mown lawn. */
+function stripeTexture(a: string, b: string): THREE.CanvasTexture {
+  const n = 128;
+  const [cv, g] = canvas(n);
+  g.fillStyle = a;
+  g.fillRect(0, 0, n / 2, n);
+  g.fillStyle = b;
+  g.fillRect(n / 2, 0, n / 2, n);
+  const rnd = lcg(3);
+  for (let i = 0; i < 900; i++) {
+    g.fillStyle = `rgba(${rnd() < 0.5 ? "20,60,10" : "150,200,90"},0.12)`;
+    g.fillRect(rnd() * n, rnd() * n, 1, 2);
+  }
+  return finish(cv);
+}

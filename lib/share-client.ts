@@ -45,6 +45,19 @@ export async function sendFeedback(slug: string, f: Omit<Feedback, "at">): Promi
   }
 }
 
+/**
+ * Copy uploaded 3D models from this browser's asset library to the server, so the client's phone can load them.
+ * A model that cannot be sent leaves a stand-in shape on the client page; the rest of the proposal still works.
+ */
+async function sendModels(slug: string, ids: string[]) {
+  const { modelBlob } = await import("./asset-store");
+  for (const id of ids) {
+    const blob = await modelBlob(id);
+    if (!blob) continue;
+    await fetch(`${api(slug)}/models/${id}`, { method: "PUT", headers: { "Content-Type": "model/gltf-binary", "x-share-token": ownerToken() }, body: blob }).catch(() => {});
+  }
+}
+
 /** What the server copy needs; excludes fields that change without the planner editing (feedback, timestamps). */
 function shareKey(ev: WeddingEvent, items: Item[]) {
   const used = new Set(ev.placements.map((p) => p.itemId));
@@ -89,8 +102,9 @@ export function useShareSync(ev: WeddingEvent | null, items: Item[]): SyncState 
         if (r.status === 403) return setState("taken");
         if (!r.ok) throw new Error(String(r.status));
         liveSlug.current = slug;
-        const body = (await r.json()) as { feedback?: Feedback[] };
+        const body = (await r.json()) as { feedback?: Feedback[]; missingModels?: string[] };
         if (body.feedback?.length) mergeFeedback(e.id, body.feedback);
+        if (body.missingModels?.length) await sendModels(slug, body.missingModels);
         setState("live");
       } catch {
         setState("error");

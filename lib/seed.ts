@@ -1,13 +1,14 @@
 import { defaultLines } from "./budget";
 import { makeConcept, styleOf } from "./styles";
 import type { Item, Placement, Space, SpaceKind, Step, StyleId, Theme, VenueType, WeddingEvent } from "./types";
+import { FLOWER_GARDEN, VILLAGE_HALL, kitSpace } from "./venue-kit";
 
 /**
  * Demo data and the shape upgrade for data already saved in a browser.
  * Pure functions (no window), so they can be tested.
  */
 
-export const DB_VERSION = 2;
+export const DB_VERSION = 5;
 
 export interface DB {
   version: number;
@@ -44,13 +45,25 @@ function item(over: Partial<Item> & Pick<Item, "id" | "name" | "vendor" | "categ
   return { priceUnit: "rent", colours: [], photo: null, modelUrl: null, status: "approved", note: "", createdAt: T0 - 26 * HOUR, reviewedAt: T0 - 25 * HOUR, ...over };
 }
 
+/** The pelamin's Hi3D model (docs/hi3d-proof/pelamin-set). Sizes match the model's proportions; they are still made up. */
+const PELAMIN_V3 = { widthCm: 360, depthCm: 260, heightCm: 270, colours: ["#efe9de", "#5c6b3f", "#c47e5f"], modelUrl: "/models/pelamin-set.glb" };
+/** What the pelamin looked like before it had a model (v2), so an unchanged saved copy can be upgraded. */
+const PELAMIN_V2 = { widthCm: 360, depthCm: 150, heightCm: 260, colours: ["#1f4d3a", "#d9b26a"] };
+
 /** Two vendors, six items. Sizes in cm, prices in sen. Figures are made up for the demo. */
 export function seedItems(): Item[] {
   return [
     item({ id: "it-arch", name: "Floral arch", vendor: "Melati Florist", category: "Arch", widthCm: 240, depthCm: 60, heightCm: 240, priceSen: 35000, colours: ["#f3ead7", "#d9b26a"] }),
     item({ id: "it-backdrop", name: "Rattan backdrop panel", vendor: "Melati Florist", category: "Backdrop", widthCm: 320, depthCm: 30, heightCm: 250, priceSen: 45000, colours: ["#c8a67a"] }),
     item({ id: "it-lantern", name: "Paper lantern", vendor: "Seri Ayu Events", category: "Lighting", widthCm: 30, depthCm: 30, heightCm: 45, priceSen: 1500, colours: ["#f6e7c8", "#c94f3d"] }),
-    item({ id: "it-pelamin", name: "Pelamin set, two seats", vendor: "Seri Ayu Events", category: "Pelamin", widthCm: 360, depthCm: 150, heightCm: 260, priceSen: 280000, colours: ["#1f4d3a", "#d9b26a"] }),
+    item({
+      id: "it-pelamin",
+      name: "Pelamin set, two seats",
+      vendor: "Seri Ayu Events",
+      category: "Pelamin",
+      ...PELAMIN_V3,
+      priceSen: 280000,
+    }),
     item({ id: "it-stand", name: "Flower stand", vendor: "Melati Florist", category: "Florals", widthCm: 45, depthCm: 45, heightCm: 120, priceSen: 8000, colours: ["#f3ead7"] }),
     item({
       id: "it-easel",
@@ -69,6 +82,8 @@ export function seedItems(): Item[] {
 }
 
 const place = (itemId: string, xCm: number, zCm: number, qty = 1, id = `pl-${itemId}-${xCm}-${zCm}`): Placement => ({ id, itemId, qty, xCm, zCm, rotationDeg: 0, tint: null });
+
+const PELAMIN_PLACEMENT = "pl-it-pelamin-0-1100";
 
 export function baseEvent(over: Partial<WeddingEvent> & { id: string; style: StyleId }): WeddingEvent {
   const s = styleOf(over.style);
@@ -100,6 +115,55 @@ export function baseEvent(over: Partial<WeddingEvent> & { id: string; style: Sty
   };
 }
 
+/** The event set in the hall that is built from one photo, element by element (lib/venue-kit). */
+export const HALL_EVENT_ID = "nurul-hakim";
+
+export function hallEvent(): WeddingEvent {
+  const e = baseEvent({
+    id: HALL_EVENT_ID,
+    style: "malay",
+    couple: "Nurul & Hakim",
+    date: "2027-02-06",
+    venueType: "Dewan",
+    venueName: "Community hall (built from one photo)",
+    guests: 120,
+    budget: 18000,
+    notes: "Small majlis in a community hall. The hall in 3D is drawn in code around the measured floor, with crops of the photo on the stage end and windows.",
+    step: 3,
+    space: kitSpace(VILLAGE_HALL),
+    placements: [place("it-pelamin", 0, 680), place("it-stand", -260, 640), place("it-stand", 260, 640), place("it-lantern", 0, 200, 12)],
+    deliverySen: 12000,
+    createdAt: T0 - 30 * MIN,
+    updatedAt: T0 - 20 * MIN,
+  });
+  e.concept = makeConcept(e);
+  return e;
+}
+
+export const GARDEN_EVENT_ID = "hana-irfan";
+
+export function gardenEvent(): WeddingEvent {
+  const e = baseEvent({
+    id: GARDEN_EVENT_ID,
+    style: "garden",
+    couple: "Hana & Irfan",
+    date: "2027-04-10",
+    venueType: "Garden",
+    venueName: "Flower garden lawn (built from one photo)",
+    guests: 150,
+    budget: 30000,
+    notes: "Afternoon ceremony on the lawn. The garden in 3D is drawn in code around the measured area; the dashed line on the grass is that area.",
+    step: 3,
+    space: kitSpace(FLOWER_GARDEN),
+    placements: [place("it-arch", 0, 250), place("it-stand", -200, 250), place("it-stand", 200, 250), place("it-lantern", 0, -100, 10)],
+    deliverySen: 8000,
+    createdAt: T0 - 25 * MIN,
+    updatedAt: T0 - 15 * MIN,
+  });
+  e.concept = makeConcept(e);
+  return e;
+}
+
 export function seedDB(): DB {
   const aisyah = baseEvent({
     id: "aisyah-daniel",
@@ -113,7 +177,7 @@ export function seedDB(): DB {
     notes: "Bride wants emerald and gold, family prefers a classic pelamin.",
     step: 5,
     space: { kind: "room", widthCm: 1800, depthCm: 2400, heightCm: 600 },
-    placements: [place("it-pelamin", 0, 1100), place("it-stand", -240, 1100), place("it-stand", 240, 1100), place("it-lantern", 0, 600, 20)],
+    placements: [place("it-pelamin", 0, 1060, 1, PELAMIN_PLACEMENT), place("it-stand", -240, 1100), place("it-stand", 240, 1100), place("it-lantern", 0, 600, 20)],
     deliverySen: 15000,
     themes: [
       { name: "Emerald & gold", palette: [...styleOf("malay").palette] },
@@ -163,7 +227,7 @@ export function seedDB(): DB {
     updatedAt: T0 - 9000e3,
   });
 
-  return { version: DB_VERSION, events: [aisyah, priya, mei], items: seedItems() };
+  return { version: DB_VERSION, events: [aisyah, priya, mei, hallEvent(), gardenEvent()], items: seedItems() };
 }
 
 const STEP_FROM_V1: Record<number, Step> = { 1: 1, 2: 2, 3: 4, 4: 5 };
@@ -194,6 +258,47 @@ export function normalizeDB(raw: unknown): DB {
         shots: Array.isArray(e.shots) ? e.shots : [],
       } as WeddingEvent;
     });
-  const items = Array.isArray(r.items) && r.items.length ? r.items : seedItems();
+  const saved = Array.isArray(r.items) && r.items.length ? r.items : null;
+  if (!saved) return { version: DB_VERSION, events, items: seedItems() };
+  const from = r.version ?? 1;
+  let db: DB = { version: DB_VERSION, events, items: saved };
+  if (from < 3) db = upgradeToV3(db);
+  if (from < 4) db = upgradeToV4(db);
+  if (from < 5) db = upgradeToV5(db);
+  return db;
+}
+
+/** v4 adds the event set in the photo-built hall, once. A planner who deletes it later does not get it back. */
+export const upgradeToV4 = (db: DB): DB => addDemoEvent(db, hallEvent());
+
+/** v5 adds the event set in the photo-built flower garden, once, in the same way. */
+export const upgradeToV5 = (db: DB): DB => addDemoEvent(db, gardenEvent());
+
+/** Add a demo event unless it is there already, placing only the items the vendors still have approved. */
+function addDemoEvent(db: DB, demo: WeddingEvent): DB {
+  if (db.events.some((e) => e.id === demo.id)) return db;
+  const placeable = new Set(db.items.filter((i) => i.status === "approved").map((i) => i.id));
+  return { ...db, events: [...db.events, { ...demo, placements: demo.placements.filter((p) => placeable.has(p.itemId)) }] };
+}
+
+const sameColours = (a: string[], b: string[]) => a.length === b.length && a.every((c, i) => c.toLowerCase() === b[i].toLowerCase());
+
+/**
+ * v3 gives the seed pelamin its Hi3D model. A saved pelamin gets the model only if it has none, and its new
+ * size and colours only if nobody changed them. The seeded Aisyah placement moves 40 cm forward so the
+ * deeper pelamin still fits, unless the planner already moved it.
+ */
+export function upgradeToV3(db: DB): DB {
+  const items = db.items.map((it) => {
+    if (it.id !== "it-pelamin" || it.modelUrl) return it;
+    const unchanged = it.widthCm === PELAMIN_V2.widthCm && it.depthCm === PELAMIN_V2.depthCm && it.heightCm === PELAMIN_V2.heightCm && sameColours(it.colours, PELAMIN_V2.colours);
+    return unchanged ? { ...it, ...PELAMIN_V3 } : { ...it, modelUrl: PELAMIN_V3.modelUrl };
+  });
+  const resized = items.find((i) => i.id === "it-pelamin")?.depthCm === PELAMIN_V3.depthCm;
+  const events = db.events.map((e) =>
+    resized && e.placements.some((p) => p.id === PELAMIN_PLACEMENT && p.zCm === 1100)
+      ? { ...e, placements: e.placements.map((p) => (p.id === PELAMIN_PLACEMENT && p.zCm === 1100 ? { ...p, zCm: 1060 } : p)) }
+      : e,
+  );
   return { version: DB_VERSION, events, items };
 }

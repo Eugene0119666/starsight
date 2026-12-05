@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { MODEL_RE, emptyItem, needsReReview, validateItem } from "@/lib/items";
+import { emptyItem, needsReReview, validateItem } from "@/lib/items";
+import { MODEL_PATH_RE } from "@/lib/assets";
 
 const good = { ...emptyItem(), name: "Floral arch", vendor: "Melati Florist", widthCm: 240, depthCm: 60, heightCm: 240, priceSen: 35000, colours: ["#f3ead7"] };
 
@@ -19,11 +20,13 @@ describe("validateItem", () => {
     expect(validateItem({ ...good, priceSen: 0 }).priceSen).toBeUndefined();
   });
 
-  it("only accepts model files from public/models", () => {
-    expect(MODEL_RE.test("/models/arch.glb")).toBe(true);
-    expect(MODEL_RE.test("/models/../secret.glb")).toBe(false);
-    expect(MODEL_RE.test("https://example.com/arch.glb")).toBe(false);
+  it("only accepts model files from public/models or the asset library", () => {
+    expect(MODEL_PATH_RE.test("/models/arch.glb")).toBe(true);
+    expect(MODEL_PATH_RE.test("/models/../secret.glb")).toBe(false);
+    expect(MODEL_PATH_RE.test("https://example.com/arch.glb")).toBe(false);
     expect(validateItem({ ...good, modelUrl: "/models/a b.glb" }).modelUrl).toBeDefined();
+    expect(validateItem({ ...good, modelUrl: "asset:a-0123456789abcdef" }).modelUrl).toBeUndefined();
+    expect(validateItem({ ...good, modelUrl: "asset:../../etc" }).modelUrl).toBeDefined();
   });
 
   it("limits colours to four hex values", () => {

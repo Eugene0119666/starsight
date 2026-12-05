@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { MAX_BODY_BYTES, SLUG_RE, canWrite, deleteShare, getShare, isEventPayload, putShare } from "@/lib/share-server";
+import { MAX_BODY_BYTES, SLUG_RE, canWrite, deleteShare, getShare, isEventPayload, missingModels, putShare } from "@/lib/share-server";
 import type { Item } from "@/lib/types";
 
 const noStore = { "Cache-Control": "no-store" };
@@ -30,7 +30,8 @@ export async function PUT(req: NextRequest, ctx: { params: Promise<{ slug: strin
   if (!isEventPayload(body.event, slug)) return NextResponse.json({ error: "bad_event" }, { status: 400, headers: noStore });
   const items = Array.isArray(body.items) ? (body.items as Item[]).filter((i) => i && typeof i.id === "string") : [];
   const snap = putShare(slug, body.event, items, token!);
-  return NextResponse.json({ ok: true, feedback: snap.feedback, updatedAt: snap.updatedAt }, { headers: noStore });
+  // uploaded 3D models the proposal uses and the server still needs: the planner's browser sends them next
+  return NextResponse.json({ ok: true, feedback: snap.feedback, updatedAt: snap.updatedAt, missingModels: missingModels(slug) }, { headers: noStore });
 }
 
 /** DELETE: the planner unpublishes. Same token as PUT. */

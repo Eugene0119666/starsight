@@ -11,10 +11,12 @@ import { BRAND, STUDIO, styleOf } from "@/lib/styles";
 import { rm, totals } from "@/lib/budget";
 import { fmtSen, itemLines, itemQuote } from "@/lib/quote";
 import { fetchShare, sendFeedback } from "@/lib/share-client";
+import { sharedModelPath } from "@/lib/assets";
 import type { ShareSnapshot } from "@/lib/share-server";
 import type { Theme } from "@/lib/types";
 
 const VenueScene = dynamic(() => import("@/components/VenueScene"), { ssr: false });
+const ItemScene = dynamic(() => import("@/components/ItemScene"), { ssr: false });
 
 /**
  * The client's page. Reads the copy the planner published to the app server, so it opens on the client's own phone.
@@ -25,7 +27,7 @@ export default function ProposalPage() {
   const db = useDB();
   const hydrated = useHydrated();
   const [snap, setSnap] = useState<ShareSnapshot | null | "loading">("loading");
-  const [view, setView] = useState<number | "3d">(0);
+  const [view, setView] = useState<number | "3d" | "items">(0);
   const [themeIdx, setThemeIdx] = useState(0);
   const [name, setName] = useState("");
   const [note, setNote] = useState("");
@@ -35,7 +37,8 @@ export default function ProposalPage() {
 
   useEffect(() => {
     let live = true;
-    fetchShare(slug).then((s) => live && setSnap(s));
+    // models from the planner's asset library are served from the app server, next to the proposal
+    fetchShare(slug).then((s) => live && setSnap(s && { ...s, items: s.items.map((i) => (i.modelUrl ? { ...i, modelUrl: sharedModelPath(slug, i.modelUrl) } : i)) }));
     return () => {
       live = false;
     };
@@ -63,7 +66,9 @@ export default function ProposalPage() {
   const placed = itemLines(ev.placements, items);
   const byId = new Map(items.map((i) => [i.id, i]));
   const shots = ev.shots;
-  const current = view === "3d" || shots.length === 0 ? "3d" : view;
+  const hasItems = ev.placements.some((p) => byId.has(p.itemId));
+  // with no captured views, open on the vendors' items in the space (to scale) when there are any
+  const current = view === "3d" || view === "items" ? view : shots.length === 0 ? (hasItems ? "items" : "3d") : view;
 
   const same = (a: Theme["palette"], b: Theme["palette"]) => a.every((c, i) => c.toLowerCase() === b[i]?.toLowerCase());
   const themes: Theme[] = [{ name: "Planner’s pick", palette: ev.palette }, ...ev.themes.filter((th) => !same(th.palette, ev.palette))];
@@ -115,7 +120,9 @@ export default function ProposalPage() {
 
       <section className="mt-6">
         <div className="relative h-[300px] overflow-hidden rounded-3xl border border-line sm:h-[440px]">
-          {current === "3d" ? (
+          {current === "items" ? (
+            <ItemScene space={ev.space} placements={ev.placements} items={items} />
+          ) : current === "3d" ? (
             <VenueScene venueType={ev.venueType} guests={ev.guests} palette={theme.palette} layout={ev.layout} />
           ) : (
             // eslint-disable-next-line @next/next/no-img-element
@@ -123,6 +130,9 @@ export default function ProposalPage() {
           )}
           {current === "3d" && (
             <div className="pointer-events-none absolute left-3 top-3 rounded-lg bg-canvas/80 px-2.5 py-1 text-xs text-muted backdrop-blur">Drag to look around</div>
+          )}
+          {current === "items" && (
+            <div className="pointer-events-none absolute left-3 top-3 rounded-lg bg-canvas/80 px-2.5 py-1 text-xs text-muted backdrop-blur">Vendors’ items, to scale · drag to look around</div>
           )}
         </div>
         <div className="mt-3 flex flex-wrap gap-2">
@@ -132,11 +142,19 @@ export default function ProposalPage() {
               <img src={s} alt="" className="h-full w-full object-cover" />
             </button>
           ))}
+          {hasItems && (
+            <button
+              onClick={() => setView("items")}
+              className={`h-14 rounded-lg border-2 px-4 text-sm font-semibold ${current === "items" ? "border-sage text-forest" : "border-line text-muted"}`}
+            >
+              Items in 3D
+            </button>
+          )}
           <button
             onClick={() => setView("3d")}
             className={`h-14 rounded-lg border-2 px-4 text-sm font-semibold ${current === "3d" ? "border-sage text-forest" : "border-line text-muted"}`}
           >
-            3D view
+            Venue in 3D
           </button>
         </div>
         {themes.length > 1 && (

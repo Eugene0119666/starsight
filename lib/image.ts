@@ -8,7 +8,7 @@ export const PHOTO_MAX_BYTES = 8 * 1024 * 1024;
  * Shrink a photo to at most `maxPx` on its longest side and re-encode as JPEG,
  * so it fits in browser storage (a few hundred KB instead of several MB).
  */
-export function shrinkImage(file: File, maxPx = 900, quality = 0.82): Promise<string> {
+export function shrinkImage(file: Blob, maxPx = 900, quality = 0.82): Promise<string> {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
     const img = new Image();
