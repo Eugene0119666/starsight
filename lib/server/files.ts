@@ -1,5 +1,14 @@
 import "server-only";
-import { del, get, list, put } from "@vercel/blob";
+import {
+  del,
+  get,
+  head,
+  issueSignedToken,
+  list,
+  presignUrl,
+  put,
+  type PresignedUrlPayload,
+} from "@vercel/blob";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { db, hasDb } from "./db";
@@ -14,17 +23,50 @@ import { DATA_DIR } from "./kv";
  *
  * 2. Private owner storage (PRIVATE_BLOB_READ_WRITE_TOKEN -> Vercel PRIVATE Blob with `access: "private"`,
  *    else Neon `pd_private_blobs` when DATABASE_URL is set, else `.data/private-files` locally):
- *    Used for private user assets and private Hi3D generated models. Served strictly through
- *    authenticated, ownership-checked server routes.
+ *    Used for private user assets and private Hi3D generated models.
+ *    - On Vercel with `PRIVATE_BLOB_READ_WRITE_TOKEN`, large files (above Vercel's 4.5 MB function body limit)
+ *      use narrowly scoped `@vercel/blob` 2.9 private signed URLs (`issueSignedToken` + `presignUrl`) for both
+ *      direct browser PUT/multipart upload and short-lived owner-checked GET downloads.
+ *    - Locally / without a Private Blob store, retains the simple direct multipart upload & binary stream path.
  */
 
 export const hasBlob = () => !!process.env.BLOB_READ_WRITE_TOKEN;
 export const hasPublicBlob = hasBlob;
 export const hasPrivateBlob = () => !!process.env.PRIVATE_BLOB_READ_WRITE_TOKEN;
+export const privateAssetUploadMode = (): "presigned" | "direct" => (hasPrivateBlob() ? "presigned" : "direct");
 
 const dataDir = () => process.env.HI3D_DATA_DIR || process.env.DATA_DIR || DATA_DIR;
 const localPublic = (p: string) => path.join(dataDir(), "files", ...p.split("/"));
 const localPrivate = (p: string) => path.join(dataDir(), "private-files", ...p.split("/"));
+
+/* ───────── private blob SDK driver (injectable for mocked tests without live Vercel Blob) ───────── */
+
+export interface PrivateBlobDriver {
+  put: typeof put;
+  get: typeof get;
+  head: typeof head;
+  del: typeof del;
+  list: typeof list;
+  issueSignedToken: typeof issueSignedToken;
+  presignUrl: typeof presignUrl;
+}
+
+const defaultPrivateBlobDriver: PrivateBlobDriver = {
+  put,
+  get,
+  head,
+  del,
+  list,
+  issueSignedToken,
+  presignUrl,
+};
+
+let privateBlobDriver: PrivateBlobDriver = defaultPrivateBlobDriver;
+
+/** Test-only hook to exercise the private signed URL upload/read/verification flow locally without live Blob calls. */
+export function setPrivateBlobDriverForTests(driver: Partial<PrivateBlobDriver> | null) {
+  privateBlobDriver = driver ? { ...defaultPrivateBlobDriver, ...driver } : defaultPrivateBlobDriver;
+}
 
 /* ───────── published guest assets (public Blob or local files) ───────── */
 
@@ -91,7 +133,7 @@ async function streamToBytes(stream: ReadableStream<Uint8Array>): Promise<Uint8A
 }
 
 function assertPrivateOwnerPath(ownerUserId: string, p: string) {
-  if (!ownerUserId || p.includes("..") || p.startsWith("/") || !p.includes(`/${ownerUserId}/`)) {
+  if (!ownerUserId || p.includes("..") || p.startsWith("/") || p.includes("*") || !p.includes(`/${ownerUserId}/`)) {
     throw new Error("Invalid private storage path.");
   }
 }
@@ -100,7 +142,7 @@ function assertPrivateOwnerPath(ownerUserId: string, p: string) {
 export async function savePrivateFile(ownerUserId: string, p: string, data: Uint8Array, contentType: string): Promise<void> {
   assertPrivateOwnerPath(ownerUserId, p);
   if (hasPrivateBlob()) {
-    await put(p, Buffer.from(data), {
+    await privateBlobDriver.put(p, Buffer.from(data), {
       access: "private",
       addRandomSuffix: false,
       allowOverwrite: true,
@@ -127,7 +169,9 @@ export async function savePrivateFile(ownerUserId: string, p: string, data: Uint
 export async function readPrivateFile(ownerUserId: string, p: string): Promise<Uint8Array | null> {
   assertPrivateOwnerPath(ownerUserId, p);
   if (hasPrivateBlob()) {
-    const res = await get(p, { access: "private", token: process.env.PRIVATE_BLOB_READ_WRITE_TOKEN, useCache: false }).catch(() => null);
+    const res = await privateBlobDriver
+      .get(p, { access: "private", token: process.env.PRIVATE_BLOB_READ_WRITE_TOKEN, useCache: false })
+      .catch(() => null);
     if (!res || res.statusCode !== 200 || !res.stream) return null;
     return streamToBytes(res.stream);
   }
@@ -140,13 +184,44 @@ export async function readPrivateFile(ownerUserId: string, p: string): Promise<U
   return readFile(localPrivate(p)).then((b) => new Uint8Array(b), () => null);
 }
 
+/** Check whether a private blob object exists for this owner without buffering its contents. */
+export async function privateBlobExists(ownerUserId: string, p: string): Promise<boolean> {
+  assertPrivateOwnerPath(ownerUserId, p);
+  if (!hasPrivateBlob()) return false;
+  const meta = await privateBlobDriver.head(p, { token: process.env.PRIVATE_BLOB_READ_WRITE_TOKEN }).catch(() => null);
+  return !!meta;
+}
+
+/** Open a private blob stream directly for streaming server-side verification before finalizing metadata. */
+export async function openPrivateBlobStream(
+  ownerUserId: string,
+  p: string,
+): Promise<{ stream: ReadableStream<Uint8Array>; size: number; contentType: string } | null> {
+  assertPrivateOwnerPath(ownerUserId, p);
+  if (!hasPrivateBlob()) return null;
+  const res = await privateBlobDriver
+    .get(p, { access: "private", token: process.env.PRIVATE_BLOB_READ_WRITE_TOKEN, useCache: false })
+    .catch(() => null);
+  if (!res || res.statusCode !== 200 || !res.stream) return null;
+  return {
+    stream: res.stream,
+    size: res.blob.size,
+    contentType: res.blob.contentType,
+  };
+}
+
 /** Delete a private file strictly for its owner. */
 export async function removePrivateFile(ownerUserId: string, p: string): Promise<void> {
   assertPrivateOwnerPath(ownerUserId, p);
   if (hasPrivateBlob()) {
-    const { blobs } = await list({ prefix: p, token: process.env.PRIVATE_BLOB_READ_WRITE_TOKEN });
+    const { blobs } = await privateBlobDriver.list({ prefix: p, token: process.env.PRIVATE_BLOB_READ_WRITE_TOKEN });
     const exact = blobs.filter((b) => b.pathname === p || b.pathname.startsWith(p.endsWith("/") ? p : `${p}/`));
-    if (exact.length) await del(exact.map((b) => b.url), { token: process.env.PRIVATE_BLOB_READ_WRITE_TOKEN });
+    if (exact.length) {
+      await privateBlobDriver.del(
+        exact.map((b) => b.url),
+        { token: process.env.PRIVATE_BLOB_READ_WRITE_TOKEN },
+      );
+    }
     return;
   }
   if (hasDb()) {
@@ -155,6 +230,116 @@ export async function removePrivateFile(ownerUserId: string, p: string): Promise
     return;
   }
   await rm(localPrivate(p), { recursive: true, force: true });
+}
+
+/* ───────── narrowly scoped private signed URLs (@vercel/blob 2.9) ───────── */
+
+const DEFAULT_UPLOAD_TTL_MS = 5 * 60_000;
+const MAX_UPLOAD_TTL_MS = 10 * 60_000;
+const DEFAULT_READ_TTL_MS = 60_000;
+const MAX_READ_TTL_MS = 5 * 60_000;
+
+/** Extract `PresignedUrlPayload` (`delegationToken`, `signature`, signed `vercel-blob-*` params) from `presignUrl()`. */
+export function extractPresignedUrlPayload(presignedUrl: string): PresignedUrlPayload {
+  const u = new URL(presignedUrl);
+  const delegationToken = u.searchParams.get("vercel-blob-delegation") ?? "";
+  const signature = u.searchParams.get("vercel-blob-signature") ?? "";
+  if (!delegationToken || !signature) {
+    throw new Error("Presigned URL is missing delegation token or signature.");
+  }
+  const params: Record<string, string> = {};
+  for (const [k, v] of u.searchParams.entries()) {
+    if (k.startsWith("vercel-blob-") && k !== "vercel-blob-delegation" && k !== "vercel-blob-signature") {
+      params[k] = v;
+    }
+  }
+  return { delegationToken, signature, params };
+}
+
+/**
+ * Issue a narrowly scoped private signed upload payload for ONE exact owner-scoped pathname,
+ * restricted strictly to `put`, bounded by `maximumSizeInBytes`, `allowedContentTypes`, and short TTL.
+ * Used with `@vercel/blob/client`'s `uploadPresigned()` so large GLBs (> 4.5 MB) upload directly to
+ * Vercel Private Blob without hitting the Vercel function request body limit.
+ */
+export async function createPrivateSignedUpload(
+  ownerUserId: string,
+  pathname: string,
+  opts: {
+    allowedContentTypes: string[];
+    maximumSizeInBytes: number;
+    allowOverwrite?: boolean;
+    ttlMs?: number;
+  },
+): Promise<{ presignedUrl: string; presignedUrlPayload: PresignedUrlPayload; validUntil: number }> {
+  assertPrivateOwnerPath(ownerUserId, pathname);
+  if (!hasPrivateBlob()) {
+    throw new Error("Private Blob store is not configured.");
+  }
+  const ttl = Math.min(MAX_UPLOAD_TTL_MS, Math.max(30_000, opts.ttlMs ?? DEFAULT_UPLOAD_TTL_MS));
+  const validUntil = Date.now() + ttl;
+  const allowOverwrite = opts.allowOverwrite ?? false;
+
+  const signedToken = await privateBlobDriver.issueSignedToken({
+    token: process.env.PRIVATE_BLOB_READ_WRITE_TOKEN,
+    pathname,
+    operations: ["put"],
+    validUntil,
+    allowedContentTypes: opts.allowedContentTypes,
+    maximumSizeInBytes: opts.maximumSizeInBytes,
+  });
+
+  const { presignedUrl } = await privateBlobDriver.presignUrl(signedToken, {
+    operation: "put",
+    access: "private",
+    pathname,
+    validUntil,
+    allowedContentTypes: opts.allowedContentTypes,
+    maximumSizeInBytes: opts.maximumSizeInBytes,
+    addRandomSuffix: false,
+    allowOverwrite,
+  });
+
+  return {
+    presignedUrl,
+    presignedUrlPayload: extractPresignedUrlPayload(presignedUrl),
+    validUntil,
+  };
+}
+
+/**
+ * Issue a short-lived (60 s default) narrowly scoped private signed GET URL for ONE exact owner-scoped pathname.
+ * Allows the authenticated owner's browser / Three.js GLTFLoader to download > 4.5 MB private GLBs directly
+ * from Vercel Private Blob without routing large payloads through the Vercel function response body.
+ */
+export async function createPrivateSignedReadUrl(
+  ownerUserId: string,
+  pathname: string,
+  ttlMs = DEFAULT_READ_TTL_MS,
+): Promise<{ presignedUrl: string; validUntil: number }> {
+  assertPrivateOwnerPath(ownerUserId, pathname);
+  if (!hasPrivateBlob()) {
+    throw new Error("Private Blob store is not configured.");
+  }
+  const ttl = Math.min(MAX_READ_TTL_MS, Math.max(15_000, ttlMs));
+  const validUntil = Date.now() + ttl;
+
+  const signedToken = await privateBlobDriver.issueSignedToken({
+    token: process.env.PRIVATE_BLOB_READ_WRITE_TOKEN,
+    pathname,
+    operations: ["get"],
+    validUntil,
+  });
+
+  const { presignedUrl } = await privateBlobDriver.presignUrl(signedToken, {
+    operation: "get",
+    access: "private",
+    pathname,
+    validUntil,
+    useCache: false,
+  });
+
+  return { presignedUrl, validUntil };
 }
 
 export function privateStorageMode(): "private_blob" | "postgres" | "local" {

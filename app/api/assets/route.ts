@@ -1,23 +1,51 @@
 import { NextResponse } from "next/server";
 import { noStoreHeaders, requireApiUser } from "@/lib/auth/guards";
 import { nameFromFile, type AssetKind } from "@/lib/assets";
+import { hasPrivateBlob, privateAssetUploadMode } from "@/lib/server/files";
 import { WorkspaceError, listAssetsForUser, saveAssetForUser } from "@/lib/workspace-server";
 
-/** GET /api/assets — lists the authenticated user's own private uploaded assets. */
+/** Stay below Vercel's 4.5 MB function request body limit when direct multipart is hit on Vercel with Private Blob. */
+const VERCEL_DIRECT_MAX_BYTES = 4_000_000;
+
+/** GET /api/assets — lists the authenticated user's own private uploaded assets and active upload mode. */
 export async function GET(req: Request) {
   const auth = await requireApiUser(req);
   if (!auth.ok) return auth.response;
   const assets = await listAssetsForUser(auth.user.id);
-  return NextResponse.json({ assets }, { headers: noStoreHeaders });
+  return NextResponse.json(
+    {
+      assets,
+      uploadMode: privateAssetUploadMode(),
+      ownerPrefix: `private-assets/${auth.user.id}`,
+    },
+    { headers: noStoreHeaders },
+  );
 }
 
 /**
- * POST /api/assets — uploads a private photo or GLB asset for the authenticated user.
- * Stored strictly in owner-scoped private storage (never public Blob).
+ * POST /api/assets — direct multipart upload for a private photo or GLB asset.
+ *
+ * - Retained as the simple local / non-Private-Blob path (stores in `.data/private-files` or Neon).
+ * - On Vercel with `PRIVATE_BLOB_READ_WRITE_TOKEN`, large files (> 4.5 MB) use the narrowly scoped
+ *   private signed upload path (`/api/assets/upload` + `/api/assets/finalize`) instead of passing
+ *   the file body through the serverless function.
  */
 export async function POST(req: Request) {
   const auth = await requireApiUser(req);
   if (!auth.ok) return auth.response;
+
+  if (process.env.VERCEL && hasPrivateBlob()) {
+    const contentLength = Number(req.headers.get("content-length") ?? 0);
+    if (Number.isFinite(contentLength) && contentLength > VERCEL_DIRECT_MAX_BYTES) {
+      return NextResponse.json(
+        {
+          error: "too_large",
+          message: "Uploads above 4 MB must use the scoped private Blob upload endpoint (/api/assets/upload).",
+        },
+        { status: 413, headers: noStoreHeaders },
+      );
+    }
+  }
 
   let form: FormData;
   try {

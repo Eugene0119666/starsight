@@ -14,7 +14,14 @@ import {
 } from "./assets";
 import { DB_VERSION, normalizeDB, seedDB, type DB } from "./seed";
 import { db, hasDb } from "./server/db";
-import { readPrivateFile, removePrivateFile, savePrivateFile } from "./server/files";
+import {
+  createPrivateSignedReadUrl,
+  hasPrivateBlob,
+  openPrivateBlobStream,
+  readPrivateFile,
+  removePrivateFile,
+  savePrivateFile,
+} from "./server/files";
 import { readLocalState, withLocalState, type StoredAsset } from "./server/local-state";
 import { SLUG_RE, claimLegacyShare, deleteShareForUser, getShare, getShareOwner, mergeResponses, putModel } from "./share-server";
 import type { Item, WeddingEvent } from "./types";
@@ -405,21 +412,193 @@ export async function saveAssetForUser(
     builtIn: false,
   };
 
+  await insertAssetMetadata(userId, asset, storageKey);
+  return { asset, existed: false };
+}
+
+async function insertAssetMetadata(userId: string, asset: Asset, storageKey: string): Promise<void> {
   if (hasDb()) {
     const sql = await db();
     await sql`
       INSERT INTO pd_assets (owner_user_id, id, kind, name, mime, bytes, thumb, storage_key, created_at, updated_at)
-      VALUES (${userId}, ${id}, ${kind}, ${name}, ${normalizedMime}, ${bytes.length}, ${thumb}, ${storageKey}, ${now}, ${now})
+      VALUES (${userId}, ${asset.id}, ${asset.kind}, ${asset.name}, ${asset.mime}, ${asset.bytes}, ${asset.thumb}, ${storageKey}, ${asset.createdAt}, ${asset.createdAt})
       ON CONFLICT (owner_user_id, id) DO NOTHING
     `;
   } else {
     await withLocalState((s) => {
-      const stored: StoredAsset = { ...asset, ownerUserId: userId, storageKey, updatedAt: now };
-      (s.assets[userId] ??= {})[id] = stored;
+      const stored: StoredAsset = { ...asset, ownerUserId: userId, storageKey, updatedAt: asset.createdAt };
+      (s.assets[userId] ??= {})[asset.id] = stored;
     });
   }
+}
 
+/** Check magic header bytes for PNG, JPEG, or WebP photos. */
+function isSupportedImageBytes(head: Uint8Array, mime: string): boolean {
+  if (mime === "image/png") {
+    return head.length >= 8 && head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4e && head[3] === 0x47;
+  }
+  if (mime === "image/jpeg" || mime === "image/jpg") {
+    return head.length >= 3 && head[0] === 0xff && head[1] === 0xd8 && head[2] === 0xff;
+  }
+  if (mime === "image/webp") {
+    return (
+      head.length >= 12 &&
+      head[0] === 0x52 &&
+      head[1] === 0x49 &&
+      head[2] === 0x46 &&
+      head[3] === 0x46 &&
+      head[8] === 0x57 &&
+      head[9] === 0x45 &&
+      head[10] === 0x42 &&
+      head[11] === 0x50
+    );
+  }
+  return false;
+}
+
+/**
+ * Verify a directly uploaded Private Blob object (size bound, content type, magic header, and SHA-256 hash)
+ * by streaming it from private storage BEFORE inserting metadata into `pd_assets`.
+ * Deletes any invalid or mismatched uploaded object immediately.
+ */
+export async function finalizePrivateBlobAssetForUser(
+  userId: string,
+  input: { assetId: string; kind: AssetKind; name: string; mime: string; thumb: string | null },
+): Promise<{ asset: Asset; existed: boolean }> {
+  if (!hasPrivateBlob()) {
+    throw new WorkspaceError("Private Blob presigned finalization is unavailable on this server.", "bad_request", 400);
+  }
+  const { assetId, kind, mime } = input;
+  if (!ASSET_ID_RE.test(assetId)) {
+    throw new WorkspaceError("Invalid asset ID.", "bad_request", 400);
+  }
+  if (kind !== "photo" && kind !== "model") {
+    throw new WorkspaceError("Unsupported asset type.", "bad_request", 400);
+  }
+  const normalizedMime = kind === "model" ? "model/gltf-binary" : mime;
+  if (kind === "photo" && !PHOTO_TYPE_RE.test(normalizedMime)) {
+    throw new WorkspaceError("Photos must be PNG, JPG or WebP.", "bad_request", 400);
+  }
+  if (kind === "model" && mime && mime !== "model/gltf-binary" && mime !== "application/octet-stream") {
+    throw new WorkspaceError("3D models must be GLB (model/gltf-binary).", "bad_request", 400);
+  }
+
+  const existing = await getAssetForUser(userId, assetId);
+  if (existing) return { asset: existing.asset, existed: true };
+
+  const storageKey = privateAssetPath(userId, assetId);
+  const opened = await openPrivateBlobStream(userId, storageKey);
+  if (!opened) {
+    throw new WorkspaceError("Uploaded file was not found in private storage.", "not_found", 404);
+  }
+
+  const maxBytes = kind === "model" ? MODEL_MAX_BYTES : PHOTO_MAX_BYTES;
+  const rejectAndCleanup = async (msg: string, code: WorkspaceError["code"], status: number): Promise<never> => {
+    await removePrivateFile(userId, storageKey).catch(() => {});
+    throw new WorkspaceError(msg, code, status);
+  };
+
+  if (opened.size <= 0 || opened.size > maxBytes) {
+    await opened.stream.cancel().catch(() => {});
+    return rejectAndCleanup(
+      kind === "model" ? "3D models must be 50 MB or smaller." : "Photos must be 8 MB or smaller.",
+      "too_large",
+      413,
+    );
+  }
+  if (kind === "model" && opened.contentType && opened.contentType !== "model/gltf-binary" && opened.contentType !== "application/octet-stream") {
+    await opened.stream.cancel().catch(() => {});
+    return rejectAndCleanup("Uploaded file has an invalid content type for a GLB 3D model.", "bad_request", 400);
+  }
+  if (kind === "photo" && opened.contentType && !PHOTO_TYPE_RE.test(opened.contentType)) {
+    await opened.stream.cancel().catch(() => {});
+    return rejectAndCleanup("Uploaded file has an invalid content type for a photo.", "bad_request", 400);
+  }
+
+  const hash = createHash("sha256");
+  const headerBuf = new Uint8Array(16);
+  let headerLen = 0;
+  let totalBytes = 0;
+
+  const reader = opened.stream.getReader();
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > maxBytes) {
+        await reader.cancel().catch(() => {});
+        return rejectAndCleanup(
+          kind === "model" ? "3D models must be 50 MB or smaller." : "Photos must be 8 MB or smaller.",
+          "too_large",
+          413,
+        );
+      }
+      if (headerLen < headerBuf.length) {
+        const take = Math.min(headerBuf.length - headerLen, value.byteLength);
+        headerBuf.set(value.subarray(0, take), headerLen);
+        headerLen += take;
+      }
+      hash.update(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  if (totalBytes === 0) {
+    return rejectAndCleanup("Uploaded file is empty.", "bad_request", 400);
+  }
+
+  const headSlice = headerBuf.subarray(0, headerLen);
+  if (kind === "model" && !isGlb(headSlice)) {
+    return rejectAndCleanup("Uploaded file is not a valid GLB 3D model.", "bad_request", 400);
+  }
+  if (kind === "photo" && !isSupportedImageBytes(headSlice, normalizedMime)) {
+    return rejectAndCleanup("Uploaded file does not match the declared photo format.", "bad_request", 400);
+  }
+
+  const actualId = assetIdFromHash(hash.digest("hex"));
+  if (actualId !== assetId) {
+    return rejectAndCleanup("Uploaded file hash does not match the requested asset ID.", "bad_request", 400);
+  }
+
+  const name = cleanName(input.name) ?? "Untitled";
+  const thumb =
+    input.thumb && /^data:image\/(png|jpeg|webp);base64,/i.test(input.thumb) && input.thumb.length <= 200_000 ? input.thumb : null;
+  const now = Date.now();
+  const asset: Asset = {
+    id: assetId,
+    kind,
+    name,
+    mime: normalizedMime,
+    bytes: totalBytes,
+    createdAt: now,
+    thumb,
+    builtIn: false,
+  };
+
+  await insertAssetMetadata(userId, asset, storageKey);
   return { asset, existed: false };
+}
+
+/**
+ * Resolve an owner's private asset for download:
+ * - On Vercel with Private Blob: issues a short-lived narrowly scoped signed GET URL (works above 4.5 MB).
+ * - Locally / Neon-only: reads private bytes directly for streaming.
+ */
+export async function resolveAssetDownloadForUser(
+  userId: string,
+  assetId: string,
+): Promise<{ kind: "signed_url"; url: string; mime: string } | { kind: "bytes"; bytes: Uint8Array; mime: string } | null> {
+  const found = await getAssetForUser(userId, assetId);
+  if (!found) return null;
+  if (hasPrivateBlob()) {
+    const { presignedUrl } = await createPrivateSignedReadUrl(userId, found.storageKey);
+    return { kind: "signed_url", url: presignedUrl, mime: found.asset.mime };
+  }
+  const bytes = await readPrivateFile(userId, found.storageKey);
+  if (!bytes) return null;
+  return { kind: "bytes", bytes, mime: found.asset.mime };
 }
 
 export async function renameAssetForUser(userId: string, assetId: string, nextName: string): Promise<Asset> {

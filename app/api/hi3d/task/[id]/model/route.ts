@@ -10,18 +10,29 @@ export const maxDuration = 300;
 
 /**
  * GET /api/hi3d/task/[id]/model
- * Streams the shrunk private GLB model strictly to the initiating owner (or admin).
- * Models are kept in private storage (never public Blob) and served with `Cache-Control: private, no-store`.
+ * Delivers the shrunk private GLB model strictly to the initiating owner (or admin).
+ * - On Vercel with `PRIVATE_BLOB_READ_WRITE_TOKEN`: issues a short-lived narrowly scoped private
+ *   signed GET redirect (`307`), supporting models > 4.5 MB without hitting function response limits.
+ * - Locally / Neon-only: streams private bytes directly with `Cache-Control: private, no-store`.
  */
 export async function GET(req: Request, ctx: Ctx) {
   const { id } = await ctx.params;
   return guardedUser(req, async (user) => {
     if (!TASK_ID_RE.test(id)) return fail(400, "bad_task", "Unknown task.");
-    const data = await readyModelForUser(user, id);
-    return new NextResponse(new Blob([data as BlobPart], { type: "model/gltf-binary" }), {
+    const model = await readyModelForUser(user, id);
+    if (model.kind === "signed_url") {
+      return NextResponse.redirect(model.url, {
+        status: 307,
+        headers: {
+          "Cache-Control": "private, no-store",
+          Vary: "Cookie",
+        },
+      });
+    }
+    return new NextResponse(new Blob([model.data as BlobPart], { type: "model/gltf-binary" }), {
       headers: {
         "Content-Type": "model/gltf-binary",
-        "Content-Length": String(data.length),
+        "Content-Length": String(model.data.length),
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
       },

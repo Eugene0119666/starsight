@@ -1,14 +1,20 @@
 "use client";
 
 import { useEffect, useSyncExternalStore } from "react";
-import { cleanName, isGlb, modelRefOf, nameFromFile, uploadKind, type Asset } from "./assets";
+import { assetIdFromHash, cleanName, isGlb, modelRefOf, nameFromFile, uploadKind, type Asset, type AssetKind } from "./assets";
 import { shrinkImage } from "./image";
+import { sha256Hex } from "./sha256";
 
 /**
- * Owner-scoped private asset library backed by `/api/assets` (stored in Neon / Vercel Private Blob / local private files).
+ * Owner-scoped private asset library backed by `/api/assets` (stored in Vercel Private Blob / Neon / local private files).
  *
  * - Another device signed into the same account immediately sees all uploaded photos and 3D models.
- * - Private assets are served strictly via authenticated `/api/assets/[id]/content` (never public Blob).
+ * - On Vercel with `PRIVATE_BLOB_READ_WRITE_TOKEN` (`uploadMode: "presigned"`), files upload straight to Vercel Private
+ *   Blob via narrowly scoped `@vercel/blob` 2.9 private signed URLs (`/api/assets/upload` + `/api/assets/finalize`),
+ *   working cleanly above Vercel's 4.5 MB function body limit up to 50 MB.
+ * - Locally / without Private Blob (`uploadMode: "direct"`), retains the simple multipart `POST /api/assets` path.
+ * - Private assets are read strictly via owner-authenticated `/api/assets/[id]/content` (signed GET redirect on Private
+ *   Blob, or direct stream locally) — never written to public Blob.
  * - Built-in models still come from `public/models` via authenticated `/api/models`.
  * - Legacy IndexedDB (`protodrop-assets`) is read ONLY when the signed-in user explicitly runs legacy import.
  */
@@ -23,10 +29,14 @@ export interface AssetLibrary {
 }
 
 const EMPTY: AssetLibrary = { uploads: [], builtIn: [], ready: false, error: null };
+/** Use Vercel Blob multipart uploads above 5 MB for reliable direct transfers of large GLBs. */
+const MULTIPART_THRESHOLD_BYTES = 5 * 1024 * 1024;
 let snap: AssetLibrary = EMPTY;
 const subs = new Set<() => void>();
 let loading: Promise<void> | null = null;
 let loadedForUser: string | null = null;
+let uploadMode: "presigned" | "direct" = "direct";
+let ownerPrefix: string | null = null;
 
 const emit = (next: Partial<AssetLibrary>) => {
   snap = { ...snap, ...next };
@@ -36,6 +46,8 @@ const emit = (next: Partial<AssetLibrary>) => {
 export function clearAssetClientState() {
   loadedForUser = null;
   loading = null;
+  uploadMode = "direct";
+  ownerPrefix = null;
   snap = EMPTY;
   subs.forEach((f) => f());
 }
@@ -44,6 +56,8 @@ export function setAssetClientUser(userId: string | null) {
   if (loadedForUser !== userId) {
     loadedForUser = userId;
     loading = null;
+    uploadMode = "direct";
+    ownerPrefix = null;
     snap = EMPTY;
     subs.forEach((f) => f());
   }
@@ -74,8 +88,14 @@ async function fetchBuiltIn(): Promise<Asset[]> {
 async function fetchUserUploads(): Promise<Asset[]> {
   const r = await fetch("/api/assets", { cache: "no-store" });
   if (!r.ok) throw new Error("Could not load your assets.");
-  const { assets } = (await r.json()) as { assets: Asset[] };
-  return Array.isArray(assets) ? assets : [];
+  const data = (await r.json()) as {
+    assets?: Asset[];
+    uploadMode?: "presigned" | "direct";
+    ownerPrefix?: string;
+  };
+  uploadMode = data.uploadMode === "presigned" ? "presigned" : "direct";
+  ownerPrefix = typeof data.ownerPrefix === "string" && data.ownerPrefix ? data.ownerPrefix : null;
+  return Array.isArray(data.assets) ? data.assets : [];
 }
 
 /** Load the library once (or again with force). */
@@ -175,6 +195,83 @@ function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([bytes], { type: mime });
 }
 
+async function uploadPrivateAssetBlob(input: {
+  kind: AssetKind;
+  name: string;
+  fileName: string;
+  mime: string;
+  thumb: string | null;
+  blob: Blob;
+  bytes: Uint8Array;
+}): Promise<{ asset: Asset; existed: boolean }> {
+  if (!snap.ready) {
+    await loadAssets();
+  } else if (!ownerPrefix) {
+    await loadAssets(true);
+  }
+  const normalizedMime = input.kind === "model" ? "model/gltf-binary" : input.mime || "image/jpeg";
+  const assetId = assetIdFromHash(await sha256Hex(input.bytes));
+  const cached = snap.uploads.find((x) => x.id === assetId);
+  if (cached) {
+    return { asset: cached, existed: true };
+  }
+
+  if (uploadMode === "presigned" && ownerPrefix) {
+    const pathname = `${ownerPrefix}/${assetId}`;
+    const { uploadPresigned } = await import("@vercel/blob/client");
+    try {
+      await uploadPresigned(pathname, input.blob, {
+        access: "private",
+        handleUploadUrl: "/api/assets/upload",
+        clientPayload: JSON.stringify({
+          kind: input.kind,
+          assetId,
+          mime: normalizedMime,
+          size: input.bytes.length,
+        }),
+        contentType: normalizedMime,
+        multipart: input.bytes.length > MULTIPART_THRESHOLD_BYTES,
+      });
+    } catch (e) {
+      // Refresh once in case another tab/device already finalized this exact SHA-256 asset (409 already_exists)
+      await loadAssets(true);
+      const existing = snap.uploads.find((x) => x.id === assetId);
+      if (existing) return { asset: existing, existed: true };
+      throw new AssetError(e instanceof Error ? e.message : "Could not upload that asset to private storage.");
+    }
+
+    const fin = await fetch("/api/assets/finalize", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        assetId,
+        kind: input.kind,
+        name: input.name,
+        mime: normalizedMime,
+        thumb: input.thumb,
+      }),
+    });
+    if (!fin.ok) {
+      const b = (await fin.json().catch(() => null)) as { message?: string } | null;
+      throw new AssetError(b?.message ?? "Could not verify the uploaded asset.");
+    }
+    return (await fin.json()) as { asset: Asset; existed: boolean };
+  }
+
+  const form = new FormData();
+  form.set("file", new File([input.blob], input.fileName, { type: normalizedMime }));
+  form.set("kind", input.kind);
+  form.set("name", input.name);
+  if (input.thumb) form.set("thumb", input.thumb);
+
+  const r = await fetch("/api/assets", { method: "POST", body: form });
+  if (!r.ok) {
+    const b = (await r.json().catch(() => null)) as { message?: string } | null;
+    throw new AssetError(b?.message ?? "Could not upload that asset.");
+  }
+  return (await r.json()) as { asset: Asset; existed: boolean };
+}
+
 /**
  * Add a photo or GLB to the authenticated user's private asset library.
  * Photos are resized to 900 px first; models are validated as GLB and thumbnailed before uploading.
@@ -213,18 +310,15 @@ export async function addFile(file: File): Promise<{ asset: Asset; dataUrl: stri
     }
   }
 
-  const form = new FormData();
-  form.set("file", new File([blob], file.name, { type: blob.type }));
-  form.set("kind", k.kind);
-  form.set("name", nameFromFile(file.name));
-  if (thumb) form.set("thumb", thumb);
-
-  const r = await fetch("/api/assets", { method: "POST", body: form });
-  if (!r.ok) {
-    const b = (await r.json().catch(() => null)) as { message?: string } | null;
-    throw new AssetError(b?.message ?? "Could not upload that asset.");
-  }
-  const result = (await r.json()) as { asset: Asset; existed: boolean };
+  const result = await uploadPrivateAssetBlob({
+    kind: k.kind,
+    name: nameFromFile(file.name),
+    fileName: file.name,
+    mime: blob.type || (k.kind === "model" ? "model/gltf-binary" : "image/jpeg"),
+    thumb,
+    blob,
+    bytes,
+  });
   if (!result.existed) {
     emit({ uploads: [result.asset, ...snap.uploads.filter((x) => x.id !== result.asset.id)] });
   }
@@ -286,15 +380,22 @@ export async function importLegacyIndexedDbAssets(): Promise<number> {
       });
       if (!blob) continue;
       const ext = meta.kind === "model" ? "glb" : "jpg";
-      const form = new FormData();
-      form.set("file", new File([blob], `${meta.name}.${ext}`, { type: meta.mime }));
-      form.set("kind", meta.kind);
-      form.set("name", meta.name);
-      if (meta.thumb) form.set("thumb", meta.thumb);
-      const r = await fetch("/api/assets", { method: "POST", body: form });
-      if (r.ok) {
-        const res = (await r.json()) as { existed?: boolean };
+      const normalizedMime = meta.kind === "model" ? "model/gltf-binary" : meta.mime || "image/jpeg";
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      const typedBlob = new Blob([bytes], { type: normalizedMime });
+      try {
+        const res = await uploadPrivateAssetBlob({
+          kind: meta.kind,
+          name: meta.name,
+          fileName: `${meta.name}.${ext}`,
+          mime: normalizedMime,
+          thumb: meta.thumb ?? null,
+          blob: typedBlob,
+          bytes,
+        });
         if (!res.existed) imported++;
+      } catch {
+        /* skip unreadable or invalid legacy entry */
       }
     }
     db.close();

@@ -14,7 +14,14 @@ import {
   updateJobProviderStatus,
 } from "../credits/server";
 import { hasDb } from "../server/db";
-import { privateStorageMode, readPrivateFile, savePrivateFile } from "../server/files";
+import {
+  createPrivateSignedReadUrl,
+  hasPrivateBlob,
+  privateBlobExists,
+  privateStorageMode,
+  readPrivateFile,
+  savePrivateFile,
+} from "../server/files";
 import { kvGet, kvSet, kvSweep, kvTake } from "../server/kv";
 import { shrinkGlb } from "../server/model-shrink";
 import {
@@ -670,13 +677,17 @@ export async function taskStateForUser(user: Pick<AuthUser, "id" | "role">, task
 }
 
 const privateModelPath = (ownerUserId: string, taskId: string) => `hi3d-models/${ownerUserId}/${taskId}.glb`;
-const working = new Map<string, Promise<Uint8Array>>();
+const working = new Map<string, Promise<Uint8Array | null>>();
+
+export type ReadyPrivateModel = { kind: "signed_url"; url: string } | { kind: "bytes"; data: Uint8Array };
 
 /**
  * Download & shrink a finished Hi3D model strictly for its initiating owner (or admin).
- * Stored ONLY in private owner storage (NEVER in public Blob) and streamed via authenticated route.
+ * Stored ONLY in private owner storage (NEVER in public Blob).
+ * - With `PRIVATE_BLOB_READ_WRITE_TOKEN`: returns a short-lived narrowly scoped signed GET URL (works above 4.5 MB).
+ * - Without it (local / Neon): returns the raw bytes directly.
  */
-export async function readyModelForUser(user: Pick<AuthUser, "id" | "role">, taskId: string): Promise<Uint8Array> {
+export async function readyModelForUser(user: Pick<AuthUser, "id" | "role">, taskId: string): Promise<ReadyPrivateModel> {
   const job = await getJobByTaskId(taskId);
   if (!job) throw new Hi3dError("Generation task not found.", "not_found");
   if (job.userId !== user.id && user.role !== "admin") {
@@ -684,23 +695,35 @@ export async function readyModelForUser(user: Pick<AuthUser, "id" | "role">, tas
   }
 
   const pathKey = privateModelPath(job.userId, taskId);
+  if (hasPrivateBlob() && (await privateBlobExists(job.userId, pathKey))) {
+    const { presignedUrl } = await createPrivateSignedReadUrl(job.userId, pathKey);
+    return { kind: "signed_url", url: presignedUrl };
+  }
+
   let active = working.get(pathKey);
   if (!active) {
-    active = (async (): Promise<Uint8Array> => {
-      const kept = await readPrivateFile(job.userId, pathKey);
-      if (kept) return kept;
+    active = (async (): Promise<Uint8Array | null> => {
+      if (!hasPrivateBlob()) {
+        const kept = await readPrivateFile(job.userId, pathKey);
+        if (kept) return kept;
+      }
       const links = glbLinks(await callTool("get_task_outputs", { task_id: taskId }));
       if (!links.length) throw new Hi3dError("Hi3D lists no GLB file for this model yet.", "bad_reply");
       const small = await shrinkGlb(await download(links[0])).catch(() => {
         throw new Hi3dError("Shrinking the model failed.", "tool");
       });
       await savePrivateFile(job.userId, pathKey, small, "model/gltf-binary");
-      return small;
+      return hasPrivateBlob() ? null : small;
     })();
     working.set(pathKey, active);
     active.finally(() => working.delete(pathKey)).catch(() => {});
   }
-  return active;
+  const bytes = await active;
+  if (hasPrivateBlob()) {
+    const { presignedUrl } = await createPrivateSignedReadUrl(job.userId, pathKey);
+    return { kind: "signed_url", url: presignedUrl };
+  }
+  return { kind: "bytes", data: bytes! };
 }
 
 const MAX_DOWNLOAD = 300 * 1024 * 1024;
