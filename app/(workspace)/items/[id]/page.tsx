@@ -7,6 +7,7 @@ import { ArrowLeft, Box, CheckCircle2, Pencil, RefreshCw, Trash2, XCircle } from
 import { TopBar } from "@/components/TopBar";
 import { ItemForm } from "@/components/ItemForm";
 import { ModelCheck } from "@/components/ModelCheck";
+import { Hi3dMakeModel } from "@/components/Hi3dMakeModel";
 import { ITEM_STATUS, ItemThumb, sizeText } from "@/components/ItemThumb";
 import { Swatches } from "@/components/EventCards";
 import { deleteItem, getItem, saveItem, useDB, useHydrated } from "@/lib/store";
@@ -163,6 +164,8 @@ export default function ItemPage() {
                   <p className="mt-3 text-xs text-muted">Last checked {new Date(it.reviewedAt).toLocaleString("en-MY", { dateStyle: "medium", timeStyle: "short" })}</p>
                 )}
               </section>
+
+              <Hi3dMakeModel item={it} onModel={(modelUrl) => saveItem({ ...it, modelUrl, status: "review", reviewedAt: null })} />
 
               <section className="card p-5">
                 <h2 className="text-sm font-semibold">Used in</h2>

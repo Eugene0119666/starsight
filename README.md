@@ -58,6 +58,7 @@ protodrop/
 │       ├── share/[slug]/route.ts       C  GET, PUT, DELETE the published page
 │       ├── share/[slug]/feedback/      C  POST the client's response
 │       ├── share/[slug]/models/[id]/   B  uploaded models a published page uses (GET, HEAD, PUT)
+│       ├── hi3d/                       B  Hi3D from the app: status, connect, callback, disconnect, quote, generate, task/[id], task/[id]/model
 │       ├── models/route.ts             B  lists the built-in GLBs in public/models
 │       └── render/route.ts             B  AI concept endpoint, returns 501 until set up
 ├── components/
@@ -70,6 +71,8 @@ protodrop/
 │   ├── ItemScene.tsx                   B  the space and its items in 3D, to scale: GLB loading, drag, tint
 │   ├── venue-kit-3d.ts                 B  draws a venue kit: the hall with photo crops, or the garden
 │   ├── ModelCheck.tsx                  B  model preview and size test on the item page
+│   ├── Hi3dConnect.tsx                 B  Hi3D connection card on the Assets page
+│   ├── Hi3dMakeModel.tsx               B  "Make 3D model with Hi3D" on the item page
 │   ├── VenueScene.tsx                  B  procedural 3D venue (step 4, not to scale)
 │   └── Stepper.tsx, Sidebar.tsx, TopBar.tsx, EventCards.tsx, PaletteEditor.tsx, Segmented.tsx
 ├── lib/
@@ -81,6 +84,9 @@ protodrop/
 │   ├── assets.ts                       B  asset rules: references, upload limits, which items use a model
 │   ├── asset-store.ts                  B  asset library in the browser (IndexedDB)
 │   ├── model-thumb.ts                  B  one still picture of a GLB for the library
+│   ├── hi3d/core.ts                    B  Hi3D reply reading, admin-key check, model settings (no network)
+│   ├── hi3d/server.ts                  B  Hi3D sign-in (OAuth), MCP tool calls, quote cap, download and shrink
+│   ├── hi3d/http.ts, hi3d/client.ts    B  route helpers; browser calls and models still being made
 │   ├── sha256.ts                          file hash, with a fallback for pages on plain http
 │   ├── quote.ts                        C  item quote in sen
 │   ├── budget.ts                       C  event totals, estimate lines
@@ -97,19 +103,19 @@ protodrop/
 ├── public/venues/                      B  photo crops for the venue kits
 ├── docs/hi3d-proof/                    B  input, settings, task ID and credits for every model
 ├── scripts/shrink-model.mjs            B  shrinks a Hi3D GLB for the web (glTF Transform through npx)
-├── tests/                              C/B fit, quote, messages, seed, items, share store, model size, venue kit, assets
+├── tests/                              C/B fit, quote, messages, seed, items, share store, model size, venue kit, assets, hi3d
 ├── vitest.config.mts
 └── package.json
 ```
 
-Not built in part B yet: overlap checks between items, splitting a fused Hi3D model into separate pieces, and generating a model from inside the app (the Hi3D API is on hold).
+Not built in part B yet: overlap checks between items, and splitting a fused Hi3D model into separate pieces.
 
 ## Build parts
 
 | Part | Scope | Status (5 Dec) |
 |---|---|---|
 | A | Screens: event steps, items catalogue and review, items step, quote and share panels, overview | Built |
-| B | Hi3D models through MCP with proof, shrink, GLB import into the 3D view, drag and tint in 3D, size test | Built for the local demo. One Hi3D model so far (pelamin, from a simulated picture); the other seed items show stand-in shapes |
+| B | Hi3D models through MCP with proof, shrink, GLB import into the 3D view, drag and tint in 3D, size test, Make 3D model from the item page | Built for the local demo. One Hi3D model so far (pelamin, from a simulated picture); the other seed items show stand-in shapes |
 | C | Types, store and seed, fit and quote logic, client link on the server, responses, messages, metrics, tests | Built |
 
 ## Stack
@@ -120,9 +126,9 @@ Not built in part B yet: overlap checks between items, splitting a fused Hi3D mo
 | 3D | three.js, loaded only on pages with a 3D view | Used |
 | Planner data | Browser localStorage with seed data | Used. Supabase on hold |
 | Client pages | App server memory, written by the planner's browser | Used for the local demo. Cleared on restart |
-| 3D generation | Hi3D through MCP, shrunk with glTF Transform (Meshopt, WebP), GLB in `public/models` | Used. In-app API call on hold |
-| Tests | Vitest | 83 tests |
-| Hosting | Vercel | On hold |
+| 3D generation | Hi3D's official MCP called by the app server with the planner's own sign-in (personal credits), shrunk with glTF Transform (Meshopt, WebP) | Built. Not yet run for a real model from the app |
+| Tests | Vitest | 89 tests |
+| Hosting | Railway (one always-on Node server with a disk), not Vercel | Planned |
 
 Cost: the local demo costs RM0 apart from Hi3D credits. Photos are resized to at most 900 px before saving so the browser store does not fill up.
 
@@ -141,10 +147,37 @@ To demo the client link on a phone, run the app on a laptop, open the event's st
 ## Adding a Hi3D model
 
 1. Photograph the vendor's real item and measure it in cm.
-2. Generate it with Hi3D (Image to 3D, through the Hi3D MCP). Each v3.0 High Quality run costs about 45 credits, so agree before running several.
+2. Generate it with Hi3D: from the item page (Make 3D model with Hi3D, see below), or in Antigravity through the Hi3D MCP. Each v3.0 High Quality run costs about 45 credits, so agree before running several.
 3. `npm run shrink-model -- <hi3d-output.glb> <name>` saves `public/models/<name>.glb`.
 4. Pick it as the item's 3D model (it shows under Assets as built in), open the item page and read the size test. Mark it "Needs a new model" if it fails. Or skip step 3 and add the GLB on the Assets page: it is kept in the browser, and shrinking first still makes it faster on phones.
 5. Add the proof to `docs/hi3d-proof/<name>/`: the input image, settings, task ID and credits.
+
+## Hi3D from the app
+
+Before, every model meant running Hi3D in Antigravity and copying the GLB over by hand. Now the item page has **Make 3D model with Hi3D**: the item photo goes to Hi3D, the planner sees the price, confirms, and the finished model is shrunk, added to Assets and set on the item, back in review for the vendor.
+
+**How it connects, without Antigravity and without an API bill.** Hi3D's MCP (`https://agent.hi3d.ai/mcp`) is a normal web endpoint with a standard sign-in: OAuth 2.1 with PKCE, open client registration and refresh tokens. So the app server is simply one more MCP client, like Antigravity. The planner presses **Connect Hi3D** on the Assets page, signs in on hi3d.ai (the app never sees the password), and the server keeps the sign-in. Models use that account's personal credits, the same credits Antigravity uses. The paid API (Hi3D API or fal.ai, about USD 2.10 a model) is not needed.
+
+**What it calls** (all through `tools/call`): `upload_input` then `quote_generation` (free) for the price, `create_generation` (charged, one per quote) only after the planner confirms, `get_task` until done, `get_task_outputs` for the GLB, and `get_balance` (free) for the credits left. Settings: v3.0, quality, textured, PBR, private, the same 45-credit tier as before.
+
+**Spending is guarded:**
+
+- Hi3D is off until the server has `HI3D_ADMIN_KEY` (16+ characters). Every call must carry it; the planner types it once on the Assets page and the browser keeps it. A Host header is not trusted, because anyone on the same Wi-Fi can fake "localhost".
+- The server confirms only quotes it got from Hi3D itself, each once, within 30 minutes, and never above `HI3D_MAX_CREDITS` (default 60), whatever the browser sends.
+- A model already paid for is remembered in the browser, so a reload carries on following it instead of paying again.
+
+**Where things are kept:** the sign-in in `HI3D_DATA_DIR/hi3d-connection.json` (default `.data/`, ignored by git, file mode 600, AES-256-GCM encrypted when `HI3D_SECRET` is set). Finished models are shrunk on the server with the same glTF Transform settings as `npm run shrink-model` and kept in `HI3D_DATA_DIR/hi3d-models/`, so fetching one again costs nothing.
+
+**Trying it on this computer:** put `HI3D_ADMIN_KEY=<openssl rand -hex 16>` in `.env.local`, run `npm run build && npm start`, open `http://localhost:3000/assets`, type the key, press Connect Hi3D and sign in. The balance check and the price are free.
+
+**Hosting.** Vercel does not fit: its functions keep no files or memory between requests, and the sign-in, the shrunk models and the client pages all live on the server. Railway runs the app as one always-on Node server and can mount a volume:
+
+1. New project from the GitHub repo. Build `npm run build`, start `npm start` (Railway sets `PORT`).
+2. Add a volume mounted at `/data`.
+3. Variables: `HI3D_ADMIN_KEY`, `HI3D_SECRET` (both `openssl rand -hex 16`), `HI3D_DATA_DIR=/data`, and `APP_URL=https://<your app>.up.railway.app`.
+4. Open `/assets` on the live address, type the key and connect. Hi3D's sign-in sends you back to `<APP_URL>/api/hi3d/callback`.
+
+Railway's Hobby plan is USD 5 a month and includes USD 5 of usage, which a small always-on app like this can stay within (check the usage page after a week). The first model on a fresh server takes longer because `npx` downloads glTF Transform once.
 
 ## Asset library
 
@@ -182,6 +215,8 @@ The badminton court on the floor is drawn at its real size (13.40 × 6.10 m), wh
 - Tint recolours the whole model: shading comes from the model, colour from the tint.
 - The asset library is kept per browser. Another laptop starts with an empty library, and clearing site data empties it. Models sent with a client link live in server memory like the page itself (cleared on restart, 30 MB each, 300 MB in all).
 - The village hall's sizes are estimated from the court lines in one photo, and the garden's from one photo by eye, not measured on site. The photo crops are flat: the stage and its curtains have no depth up close.
+- Hi3D from the app is built and tested up to the sign-in link and the guards, but no real model has been made from the app yet. Hi3D's reply shapes are read by field name, so a renamed field shows "came back in a shape the app does not know" instead of failing silently.
+- One Hi3D account per app copy: whoever connects pays for every model made from it.
 - All seed vendors, items and prices are made up.
 
 ## Evidence to record
