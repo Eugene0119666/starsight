@@ -2,12 +2,24 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { Box, ImagePlus, Loader2, Sparkles } from "lucide-react";
-import { Hi3dCallError, hi3d, pendingFor, photoForHi3d, setPending, type Hi3dQuote } from "@/lib/hi3d/client";
+import { Box, ChevronLeft, ChevronRight, Film, ImagePlus, Loader2, Sparkles, Wand2, X } from "lucide-react";
+import { Hi3dCallError, hi3d, pendingFor, referencesForHi3d, setPending, type Hi3dQuote } from "@/lib/hi3d/client";
+import { MAX_PROMPT, MAX_REFERENCES, REFERENCE_VIEWS, decorPrompt } from "@/lib/hi3d/core";
 import { addFile, renameAsset } from "@/lib/asset-store";
-import { PHOTO_MAX_BYTES, PHOTO_TYPES } from "@/lib/image";
+import { PHOTO_MAX_BYTES, PHOTO_TYPES, shrinkImage } from "@/lib/image";
 import { modelRefOf } from "@/lib/assets";
+import { captureFrame, suggestFrames } from "@/lib/video-frames";
 import type { Item } from "@/lib/types";
+
+/** A picture Hi3D works from: the item photo, a picked photo, or a frame from a video (suggested or picked by hand). */
+interface Picture {
+  id: string;
+  src: string;
+  from: "photo" | "upload" | "suggested" | "frame";
+}
+
+let pictureSeq = 0;
+const pictureId = () => `pic-${++pictureSeq}`;
 
 type View =
   | { s: "checking" }
@@ -24,11 +36,23 @@ type View =
 /**
  * "Make 3D model" on an item page: a free price from Hi3D, a confirm that shows the credits, then the model is made,
  * shrunk for phones, added to Assets and set as the item's model. The vendor then checks it as with any new model.
+ *
+ * Hi3D works from up to four pictures (front, back, left, right), which can be photos or frames from a short video
+ * of the item, picked for sharpness and for showing different sides (from Jinyang's scene editor), and an optional
+ * description that starts from a décor template.
  */
 export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRef: string) => void }) {
   const [view, setView] = useState<View>({ s: "checking" });
-  const [sharper, setSharper] = useState<File | null>(null);
+  const [pictures, setPictures] = useState<Picture[]>(() => (item.photo ? [{ id: pictureId(), src: item.photo, from: "photo" }] : []));
+  const [prompt, setPrompt] = useState("");
+  const [video, setVideo] = useState<string | null>(null);
+  const [suggesting, setSuggesting] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const videoFileRef = useRef<HTMLInputElement>(null);
+  const videoEl = useRef<HTMLVideoElement>(null);
+  /** Bumped when another video is picked, so a suggestion for the old one is dropped. */
+  const videoGen = useRef(0);
   /** Bumped when the page closes, so a loop started before then stops (React runs effects twice in development). */
   const gen = useRef(0);
   const onModelRef = useRef(onModel);
@@ -82,14 +106,66 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
     };
   }, [item.id]);
 
-  const photo = sharper ?? item.photo;
+  useEffect(() => () => void (video && URL.revokeObjectURL(video)), [video]);
+
+  const addPhotos = async (files: FileList | null) => {
+    setNote(null);
+    const list = [...(files ?? [])];
+    if (list.some((f) => !PHOTO_TYPES.test(f.type) || f.size > PHOTO_MAX_BYTES)) return setNote("Pick PNG, JPG or WebP photos under 8 MB.");
+    const room = MAX_REFERENCES - pictures.length;
+    if (list.length > room) setNote(`Hi3D takes ${MAX_REFERENCES} pictures; the first ${Math.max(0, room)} were added.`);
+    const added = await Promise.all(list.slice(0, Math.max(0, room)).map(async (f) => ({ id: pictureId(), src: await shrinkImage(f, 1600, 0.9), from: "upload" as const })));
+    setPictures((p) => [...p, ...added].slice(0, MAX_REFERENCES));
+  };
+
+  /** Fill the free places with frames picked from the video, in place of frames suggested before. */
+  const suggest = async () => {
+    if (!video || suggesting) return;
+    const kept = pictures.filter((p) => p.from !== "suggested");
+    const slots = MAX_REFERENCES - kept.length;
+    if (!slots) return setNote(`There are already ${MAX_REFERENCES} pictures. Remove one to add frames from the video.`);
+    const g = ++videoGen.current;
+    setSuggesting(true);
+    setNote("Comparing sharpness and views across the video…");
+    try {
+      const frames = await suggestFrames(video, slots, () => videoGen.current !== g);
+      if (videoGen.current !== g) return;
+      setPictures((p) => [...p.filter((x) => x.from !== "suggested"), ...frames.map((f) => ({ id: pictureId(), src: f.dataUrl, from: "suggested" as const }))].slice(0, MAX_REFERENCES));
+      setNote("Check the frames: front, back, left and right, in that order. Remove or move any, or add the frame on screen.");
+    } catch (e) {
+      if (videoGen.current === g) setNote(`${e instanceof Error ? e.message : "Could not read the video."} You can still add the frame on screen.`);
+    } finally {
+      if (videoGen.current === g) setSuggesting(false);
+    }
+  };
+
+  const addFrame = () => {
+    const v = videoEl.current;
+    if (!v || !v.videoWidth) return;
+    if (pictures.length >= MAX_REFERENCES) return setNote(`There are already ${MAX_REFERENCES} pictures. Remove one first.`);
+    setPictures((p) => [...p, { id: pictureId(), src: captureFrame(v), from: "frame" }]);
+  };
+
+  const move = (i: number, by: -1 | 1) =>
+    setPictures((p) => {
+      const j = i + by;
+      if (j < 0 || j >= p.length) return p;
+      const next = [...p];
+      [next[i], next[j]] = [next[j], next[i]];
+      return next;
+    });
+
+  const fillTemplate = () => {
+    const t = decorPrompt(item);
+    setPrompt((p) => (!p.trim() || p === t ? t : `${p.trim()}\n${t}`.slice(0, MAX_PROMPT)));
+  };
 
   const getQuote = async () => {
-    if (!photo) return;
+    if (!pictures.length) return;
     setView({ s: "quoting" });
     try {
-      const { image, mime } = await photoForHi3d(photo);
-      setView({ s: "quoted", q: await hi3d.quote(image, mime) });
+      const refs = await referencesForHi3d(pictures.map((p) => p.src));
+      setView({ s: "quoted", q: await hi3d.quote(refs, prompt.trim()) });
     } catch (e) {
       problem(e);
     }
@@ -111,7 +187,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
       <h2 className="flex items-center gap-2 text-sm font-semibold">
         <Sparkles className="h-4 w-4 text-forest" /> Make 3D model with Hi3D
       </h2>
-      <p className="mt-0.5 text-xs text-muted">From the item photo. You see the price in credits before anything is spent.</p>
+      <p className="mt-0.5 text-xs text-muted">From up to {MAX_REFERENCES} pictures of the item. You see the price in credits before anything is spent.</p>
 
       {view.s === "checking" && <p className="mt-3 text-sm text-muted">Checking Hi3D…</p>}
 
@@ -127,7 +203,7 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
       )}
 
       {(view.s === "idle" || view.s === "failed") && (
-        <div className="mt-3 space-y-2">
+        <div className="mt-3 space-y-3">
           {view.s === "failed" && <p className="text-sm text-red-400">{view.message}</p>}
           {pendingFor(item.id) ? (
             <button
@@ -140,36 +216,129 @@ export function Hi3dMakeModel({ item, onModel }: { item: Item; onModel: (modelRe
             >
               Check on the model again
             </button>
-          ) : photo ? (
-            <button type="button" className="btn-primary w-full justify-center" onClick={() => void getQuote()}>
-              Get the price (free)
-            </button>
           ) : (
-            <p className="text-sm text-muted">Add a photo of the item first.</p>
+            <>
+              <div>
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <span className="font-semibold">
+                    Pictures ({pictures.length} of {MAX_REFERENCES})
+                  </span>
+                  <span className="text-muted">Front, back, left, right</span>
+                </div>
+                <div className="grid grid-cols-4 gap-2">
+                  {pictures.map((p, i) => (
+                    <figure key={p.id} className="relative overflow-hidden rounded-lg border border-line bg-canvas">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={p.src} alt={`${REFERENCE_VIEWS[i]} view`} className="aspect-square w-full object-cover" />
+                      <figcaption className="flex items-center justify-between gap-0.5 px-1 py-0.5 text-[10px]">
+                        <button type="button" className="text-muted hover:text-ink disabled:opacity-30" disabled={i === 0} onClick={() => move(i, -1)} aria-label={`Move the ${REFERENCE_VIEWS[i]} picture earlier`}>
+                          <ChevronLeft className="h-3.5 w-3.5" />
+                        </button>
+                        <span title={p.from === "suggested" ? "Suggested from the video" : p.from === "frame" ? "Frame from the video" : p.from === "photo" ? "The item photo" : "Added photo"}>
+                          {REFERENCE_VIEWS[i]}
+                          {p.from === "suggested" ? " ✦" : ""}
+                        </span>
+                        <button type="button" className="text-muted hover:text-ink disabled:opacity-30" disabled={i === pictures.length - 1} onClick={() => move(i, 1)} aria-label={`Move the ${REFERENCE_VIEWS[i]} picture later`}>
+                          <ChevronRight className="h-3.5 w-3.5" />
+                        </button>
+                      </figcaption>
+                      <button
+                        type="button"
+                        className="absolute right-1 top-1 rounded-md bg-canvas/80 p-0.5 text-muted hover:text-red-400"
+                        onClick={() => setPictures((x) => x.filter((y) => y.id !== p.id))}
+                        aria-label={`Remove the ${REFERENCE_VIEWS[i]} picture`}
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </figure>
+                  ))}
+                  {pictures.length < MAX_REFERENCES && (
+                    <button
+                      type="button"
+                      className="flex aspect-square flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-line text-[11px] text-muted hover:border-sage/50 hover:text-forest"
+                      onClick={() => fileRef.current?.click()}
+                    >
+                      <ImagePlus className="h-4 w-4" /> Add photos
+                    </button>
+                  )}
+                </div>
+                <input ref={fileRef} type="file" multiple accept="image/png,image/jpeg,image/webp" className="hidden" onChange={(e) => void addPhotos(e.target.files).finally(() => (e.target.value = ""))} />
+              </div>
+
+              <div className="rounded-lg border border-line p-2.5">
+                {video ? (
+                  <>
+                    <video ref={videoEl} src={video} controls muted playsInline className="max-h-48 w-full rounded-md bg-black" />
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <button type="button" className="btn-ghost px-2.5 py-1.5 text-xs" disabled={suggesting} onClick={() => void suggest()}>
+                        {suggesting ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5" />} Pick frames for me
+                      </button>
+                      <button type="button" className="btn-ghost px-2.5 py-1.5 text-xs" onClick={addFrame}>
+                        Add the frame on screen
+                      </button>
+                      <button type="button" className="text-xs text-muted hover:text-ink" onClick={() => videoFileRef.current?.click()}>
+                        Another video
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <button type="button" className="flex items-center gap-1.5 text-xs text-muted hover:text-forest" onClick={() => videoFileRef.current?.click()}>
+                    <Film className="h-3.5 w-3.5" /> Pick frames from a video of the item (walk around it, MP4)
+                  </button>
+                )}
+                <input
+                  ref={videoFileRef}
+                  type="file"
+                  accept="video/mp4,video/quicktime,video/webm"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = "";
+                    if (!f) return;
+                    videoGen.current++;
+                    setSuggesting(false);
+                    setNote("The video stays in this browser; only the frames you keep are sent to Hi3D.");
+                    setVideo(URL.createObjectURL(f));
+                  }}
+                />
+              </div>
+              {note && <p className="text-xs text-muted">{note}</p>}
+
+              <div>
+                <div className="mb-1 flex items-center justify-between text-xs">
+                  <label htmlFor="hi3d-prompt" className="font-semibold">
+                    Description for Hi3D <span className="font-normal text-muted">(optional)</span>
+                  </label>
+                  <button type="button" className="font-semibold text-forest hover:underline" onClick={fillTemplate}>
+                    Décor template
+                  </button>
+                </div>
+                <textarea
+                  id="hi3d-prompt"
+                  rows={prompt ? 4 : 2}
+                  maxLength={MAX_PROMPT}
+                  className="field text-xs"
+                  placeholder="What to make, its materials and size. The template fills this in from the item."
+                  value={prompt}
+                  onChange={(e) => setPrompt(e.target.value)}
+                />
+              </div>
+
+              {pictures.length ? (
+                <button type="button" className="btn-primary w-full justify-center" onClick={() => void getQuote()}>
+                  Get the price (free)
+                </button>
+              ) : (
+                <p className="text-sm text-muted">Add a photo of the item, or frames from a video, first.</p>
+              )}
+            </>
           )}
-          <button type="button" className="flex items-center gap-1.5 text-xs text-muted hover:text-forest" onClick={() => fileRef.current?.click()}>
-            <ImagePlus className="h-3.5 w-3.5" /> {sharper ? `Using ${sharper.name}` : "Use a sharper photo for this"}
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            className="hidden"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              e.target.value = "";
-              if (!f) return;
-              if (!PHOTO_TYPES.test(f.type) || f.size > PHOTO_MAX_BYTES) return setView({ s: "failed", message: "Pick a PNG, JPG or WebP under 8 MB." });
-              setSharper(f);
-              setView({ s: "idle" });
-            }}
-          />
         </div>
       )}
 
       {view.s === "quoting" && (
         <p className="mt-3 flex items-center gap-2 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Sending the photo and asking Hi3D for a price…
+          <Loader2 className="h-4 w-4 animate-spin" /> Sending {pictures.length === 1 ? "the picture" : `${pictures.length} pictures`} and asking Hi3D for a price…
         </p>
       )}
 

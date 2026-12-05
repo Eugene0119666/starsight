@@ -35,6 +35,7 @@ import { Stepper } from "@/components/Stepper";
 import { Swatches, fmtDate } from "@/components/EventCards";
 import { PaletteEditor } from "@/components/PaletteEditor";
 import { ItemsStep } from "@/components/ItemsStep";
+import { RoomFromPhotos } from "@/components/RoomFromPhotos";
 import { Segmented } from "@/components/Segmented";
 import { AssetPicker, useUpload } from "@/components/AssetPicker";
 import type { VenueSceneHandle } from "@/components/VenueScene";
@@ -47,6 +48,9 @@ import { LANGS, clientMessage, whatsappLink, type Lang } from "@/lib/messages";
 import { defaultSpace } from "@/lib/seed";
 import { useShareStorage, useSyncState, type SyncState } from "@/lib/share-client";
 import { KITS, kitOf, kitSpace, type KitId } from "@/lib/venue-kit";
+import { SAMPLE_HALL, venueDeviation, venueModelOf, type VenueFit } from "@/lib/venue-model";
+import { findModel, useAssets } from "@/lib/asset-store";
+import { modelRefOf } from "@/lib/assets";
 import {
   SPACE_KINDS,
   VENUES,
@@ -397,17 +401,35 @@ function SpaceFields({ ev, update }: Omit<StepProps, "next">) {
           Each size must be between {SPACE_MIN} and {SPACE_MAX} cm.
         </p>
       )}
-      {sp.kind === "room" && <VenueLook sp={sp} update={update} />}
+      {sp.kind === "room" && <VenueLook sp={sp} eventId={ev.id} name={ev.venueName || ev.couple} update={update} />}
     </div>
   );
 }
 
-type Look = "plain" | KitId;
-const LOOKS: { v: Look; label: string }[] = [{ v: "plain", label: "Plain room" }, ...Object.values(KITS).map((k) => ({ v: k.id, label: k.name }))];
+type Look = "plain" | KitId | "model";
+const LOOKS: { v: Look; label: string }[] = [
+  { v: "plain", label: "Plain room" },
+  ...Object.values(KITS).map((k) => ({ v: k.id, label: k.name })),
+  { v: "model", label: "Venue model (GLB)" },
+];
 
-/** How the space is drawn in 3D: a plain room, or a venue built in code from one photo around the measured floor. */
-function VenueLook({ sp, update }: { sp: Space; update: StepProps["update"] }) {
+/**
+ * How the space is drawn in 3D: a plain room, a venue built in code from one photo around the measured floor, or the
+ * whole venue as one GLB (the sample hall from Jinyang's editor, or the planner's own), scaled to the measured width.
+ */
+function VenueLook({ sp, eventId, name, update }: { sp: Space; eventId: string; name: string; update: StepProps["update"] }) {
   const kit = kitOf(sp);
+  const model = venueModelOf(sp);
+  const look: Look = model ? "model" : (kit?.id ?? "plain");
+  const pick = (v: Look) =>
+    update({
+      space:
+        v === "plain"
+          ? { ...sp, kit: null, venueModel: null }
+          : v === "model"
+            ? { kind: "room", ...SAMPLE_HALL.space, kit: null, venueModel: SAMPLE_HALL.url }
+            : kitSpace(KITS[v]),
+    });
   return (
     <div className="mt-4 border-t border-line pt-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -415,12 +437,103 @@ function VenueLook({ sp, update }: { sp: Space; update: StepProps["update"] }) {
           <div className="text-sm font-semibold">Venue look in 3D</div>
           <p className="text-xs text-muted">Each look fills in its own sizes, which you can change. Items are always checked against the sizes above.</p>
         </div>
-        <Segmented<Look> value={kit?.id ?? "plain"} options={LOOKS} onChange={(v) => update({ space: v === "plain" ? { ...sp, kit: null } : kitSpace(KITS[v]) })} />
+        <Segmented<Look> value={look} options={LOOKS} onChange={pick} />
       </div>
       {kit && (
         <p className="mt-2 text-xs text-muted">
           {kit.about} {kit.sizeNote}
         </p>
+      )}
+      {model && <VenueModelPanel sp={sp} model={model} eventId={eventId} name={name} update={update} />}
+    </div>
+  );
+}
+
+/**
+ * The venue model: which GLB, and how its length and height compare with the typed sizes once it is scaled to the
+ * width. The planner can also build one from wall photos (components/RoomFromPhotos).
+ */
+function VenueModelPanel({ sp, model, eventId, name: venueName, update }: { sp: Space; model: string; eventId: string; name: string; update: StepProps["update"] }) {
+  const lib = useAssets();
+  const [picking, setPicking] = useState(false);
+  const [fromPhotos, setFromPhotos] = useState(false);
+  const [state, setState] = useState<{ key: string; fit: VenueFit | null; error: string | null } | null>(null);
+  const key = `${model}|${sp.widthCm}`;
+  useEffect(() => {
+    let live = true;
+    import("@/lib/venue-load")
+      .then((m) => m.loadVenueFit(model, sp.widthCm))
+      .then(
+        (fit) => live && setState({ key, fit, error: null }),
+        (e: unknown) => live && setState({ key, fit: null, error: e instanceof Error ? e.message : "Could not load it." }),
+      );
+    return () => {
+      live = false;
+    };
+  }, [model, sp.widthCm, key]);
+  const now = state?.key === key ? state : null;
+  const fit = now?.fit ?? null;
+  const off = fit ? venueDeviation(fit, sp) : null;
+  const name = model === SAMPLE_HALL.url ? SAMPLE_HALL.name : (findModel(lib, model)?.name ?? "Your model");
+  const diff = (n: number, longer: string, shorter: string) => (Math.abs(n) <= 1 ? "matches" : `${Math.abs(n)} cm ${n > 0 ? longer : shorter} than typed`);
+
+  return (
+    <div className="mt-3 rounded-xl border border-line bg-card p-3 text-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-sm font-semibold">{name}</div>
+          <p className="text-muted">Scaled so its width is the measured {sp.widthCm} cm. Length and height then come from the model.</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {model !== SAMPLE_HALL.url && (
+            <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={() => update({ space: { ...sp, ...SAMPLE_HALL.space, venueModel: SAMPLE_HALL.url } })}>
+              Use the sample hall
+            </button>
+          )}
+          <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={() => setPicking(true)}>
+            <FolderOpen className="h-3.5 w-3.5" /> Pick another model
+          </button>
+          {!fromPhotos && (
+            <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={() => setFromPhotos(true)}>
+              <Camera className="h-3.5 w-3.5" /> Build from photos
+            </button>
+          )}
+        </div>
+      </div>
+      {fromPhotos && <RoomFromPhotos draftKey={eventId} sp={sp} name={venueName} onBuilt={(ref) => update({ space: { ...sp, venueModel: ref } })} onClose={() => setFromPhotos(false)} />}
+      {!now && <p className="mt-2 text-muted">Reading the model…</p>}
+      {now?.error && <p className="mt-2 text-red-300">This model cannot be used as a venue: {now.error}</p>}
+      {fit && off && (
+        <div className="mt-2 space-y-1.5">
+          <p>
+            At this width the model is <b>{fit.size.lengthCm} cm</b> long ({diff(off.lengthCm, "longer", "shorter")}) and <b>{fit.size.heightCm} cm</b> high ({diff(off.heightCm, "higher", "lower")}).
+          </p>
+          {(Math.abs(off.lengthCm) > 1 || Math.abs(off.heightCm) > 1) && (
+            <button
+              type="button"
+              className="btn-ghost px-3 py-1.5 text-xs"
+              onClick={() => update({ space: { ...sp, depthCm: Math.min(SPACE_MAX, Math.max(SPACE_MIN, fit.size.lengthCm)), heightCm: Math.min(SPACE_MAX, Math.max(SPACE_MIN, fit.size.heightCm)) } })}
+            >
+              Use the model’s length and height
+            </button>
+          )}
+          <p className="text-muted">
+            Areas to place items on: {fit.areas.map((a) => a.label).join(", ")}.{" "}
+            {fit.sides.some((s) => s !== "keep")
+              ? "The walls facing the camera and the roof step aside in 3D."
+              : "Its parts are not named by wall, so it shows whole in 3D. Name parts “Front wall …”, “Left wall …”, “Roof …” (as in Jinyang’s editor) for the cutaway."}
+          </p>
+        </div>
+      )}
+      {picking && (
+        <AssetPicker
+          kind="model"
+          onClose={() => setPicking(false)}
+          onPick={(a) => {
+            setPicking(false);
+            update({ space: { ...sp, venueModel: modelRefOf(a) } });
+          }}
+        />
       )}
     </div>
   );

@@ -15,7 +15,7 @@ import {
   uploadKind,
 } from "@/lib/assets";
 import { sha256HexSync } from "@/lib/sha256";
-import { deleteShare, getModel, mayAddModel, missingModels, putModel, putShare } from "@/lib/share-server";
+import { deleteShare, getModel, getShare, mayAddModel, missingModels, putModel, putShare } from "@/lib/share-server";
 import { seedDB } from "@/lib/seed";
 
 const MB = 1024 * 1024;
@@ -112,6 +112,19 @@ describe("models shared with the client link", () => {
     expect(await mayAddModel("aisyah-daniel", id, "someone-else-token-000002")).toBe("not_owner");
     expect(await mayAddModel("aisyah-daniel", idOf(other), TOKEN)).toBe("not_used");
     expect(await mayAddModel("aisyah-daniel", id, TOKEN)).toBe("ok");
+  });
+
+  it("asks for the venue model too, and keeps only a built-in or uploaded one", async () => {
+    const hall = glb(9);
+    const hallId = idOf(hall);
+    await putShare("aisyah-daniel", { ...ev, space: { ...ev.space, venueModel: assetRef(hallId) } }, db.items, TOKEN);
+    expect(await missingModels("aisyah-daniel")).toEqual([hallId]);
+    expect(await putModel("aisyah-daniel", hallId, hall)).toBe("ok");
+    expect(await getModel("aisyah-daniel", hallId)).toEqual({ data: hall });
+    await putShare("aisyah-daniel", { ...ev, space: { ...ev.space, venueModel: "https://example.com/x.glb" } }, db.items, TOKEN);
+    expect((await getShare("aisyah-daniel"))?.event.space.venueModel).toBeNull();
+    expect(await getModel("aisyah-daniel", hallId)).toBeNull();
+    await deleteShare("aisyah-daniel");
   });
 
   it("drops a model when the proposal stops using it or is removed", async () => {

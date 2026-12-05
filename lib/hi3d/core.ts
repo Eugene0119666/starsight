@@ -145,6 +145,60 @@ export function readTask(x: unknown): { state: TaskState; progress: number | nul
 /** Credits left on the account, from a get_balance reply (Hi3D calls them available_points). */
 export const readBalance = (x: unknown) => firstNumber(x, ["available_points", "balance", "available_credits", "credits", "points", "available"]);
 
+/* ───────── what the app sends for a price ───────── */
+
+/** Up to four views of the item (front, back, left, right), as in Jinyang's editor. */
+export const MAX_REFERENCES = 4;
+export const REFERENCE_VIEWS = ["Front", "Back", "Left", "Right"] as const;
+export const MAX_PROMPT = 1000;
+/** All images together, in base64: about 3 MB of pictures, under Vercel's 4.5 MB request limit. */
+export const MAX_REFERENCES_BASE64 = 4_000_000;
+const MIMES = ["image/png", "image/jpeg", "image/webp"];
+
+export interface Reference {
+  image: string;
+  mime: string;
+}
+
+/**
+ * Check a price request: { references: [{ image, mime }], prompt? }, or the older { image, mime } with one photo.
+ * Returns the references and the trimmed prompt, or a message for the planner.
+ */
+export function readQuoteRequest(body: unknown): { references: Reference[]; prompt: string } | { error: string } {
+  const b = (body ?? {}) as { references?: unknown; image?: unknown; mime?: unknown; prompt?: unknown };
+  const list: unknown[] = Array.isArray(b.references) ? b.references : b.image !== undefined ? [{ image: b.image, mime: b.mime }] : [];
+  if (list.length < 1 || list.length > MAX_REFERENCES) return { error: `Send 1 to ${MAX_REFERENCES} pictures of the item.` };
+  const references: Reference[] = [];
+  let total = 0;
+  for (const r of list) {
+    const { image, mime } = (r ?? {}) as { image?: unknown; mime?: unknown };
+    if (typeof image !== "string" || !image || !/^[A-Za-z0-9+/=]+$/.test(image)) return { error: "Send each picture as base64." };
+    if (typeof mime !== "string" || !MIMES.includes(mime)) return { error: "Pictures must be PNG, JPG or WebP." };
+    total += image.length;
+    references.push({ image, mime });
+  }
+  if (total > MAX_REFERENCES_BASE64) return { error: "The pictures are too large together. Use fewer or smaller ones." };
+  const prompt = typeof b.prompt === "string" ? b.prompt.trim() : "";
+  if (prompt.length > MAX_PROMPT) return { error: `Keep the description under ${MAX_PROMPT} characters.` };
+  return { references, prompt };
+}
+
+/**
+ * A starting description for an event décor prop, filled in from the item (Jinyang's décor preset, in English).
+ * Hi3D reads it with the pictures; the planner can change it before getting the price.
+ */
+export function decorPrompt(item: { name: string; category: string; widthCm: number; depthCm: number; heightCm: number; colours: string[] }): string {
+  const m = (cm: number) => +(cm / 100).toFixed(2);
+  const kind = item.category.trim().toLowerCase() || "décor";
+  const colours = item.colours.length ? ` Colours close to ${item.colours.slice(0, 3).join(", ")}.` : "";
+  return (
+    `A standalone ${kind} prop for a wedding or event setup: ${item.name.trim()}. ` +
+    `Take its structure from the pictures and rebuild the supports, outline and materials from every view, including the back. ` +
+    `Real size about ${m(item.widthCm)} × ${m(item.depthCm)} × ${m(item.heightCm)} m (width × depth × height).${colours} ` +
+    `Flat base so it stands on the venue floor. One textured GLB, the prop only, no background or floor.`
+  ).slice(0, MAX_PROMPT);
+}
+
 export const TASK_ID_RE = /^[A-Za-z0-9_-]{6,80}$/;
 export const QUOTE_ID_RE = /^[A-Za-z0-9_.:-]{4,120}$/;
 

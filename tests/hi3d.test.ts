@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Hi3dError, glbLinks, mayUse, readBalance, readQuote, readRpcReply, readTask, toolOutput } from "@/lib/hi3d/core";
+import { Hi3dError, MAX_PROMPT, MAX_REFERENCES_BASE64, decorPrompt, glbLinks, mayUse, readBalance, readQuote, readQuoteRequest, readRpcReply, readTask, toolOutput } from "@/lib/hi3d/core";
 
 describe("Hi3D MCP replies", () => {
   it("reads a JSON-RPC reply sent as plain JSON or as server-sent events", () => {
@@ -54,5 +54,35 @@ describe("spending", () => {
   it("only confirms a quote this server got from Hi3D", async () => {
     const { startModel } = await import("@/lib/hi3d/server");
     await expect(startModel("qt_made_up_by_a_browser")).rejects.toThrow("expired");
+  });
+});
+
+describe("asking Hi3D for a price", () => {
+  const pic = { image: "QUJD", mime: "image/jpeg" };
+
+  it("takes 1 to 4 pictures and a description, and the older single photo", () => {
+    expect(readQuoteRequest({ references: [pic, pic], prompt: "  a floral arch  " })).toEqual({ references: [pic, pic], prompt: "a floral arch" });
+    expect(readQuoteRequest({ image: "QUJD", mime: "image/png" })).toEqual({ references: [{ image: "QUJD", mime: "image/png" }], prompt: "" });
+    expect(readQuoteRequest({ references: [] })).toHaveProperty("error");
+    expect(readQuoteRequest({ references: [pic, pic, pic, pic, pic] })).toHaveProperty("error");
+    expect(readQuoteRequest(null)).toHaveProperty("error");
+  });
+
+  it("refuses odd pictures, too much in total and a long description", () => {
+    expect(readQuoteRequest({ references: [{ image: "not base64!", mime: "image/jpeg" }] })).toHaveProperty("error");
+    expect(readQuoteRequest({ references: [{ image: "QUJD", mime: "image/gif" }] })).toHaveProperty("error");
+    const half = "A".repeat(MAX_REFERENCES_BASE64 / 2 + 10);
+    expect(readQuoteRequest({ references: [{ image: half, mime: "image/jpeg" }, { image: half, mime: "image/jpeg" }] })).toHaveProperty("error");
+    expect(readQuoteRequest({ references: [pic], prompt: "x".repeat(MAX_PROMPT + 1) })).toHaveProperty("error");
+  });
+
+  it("fills the décor description from the item", () => {
+    const t = decorPrompt({ name: "Floral arch ", category: "Arch", widthCm: 240, depthCm: 60, heightCm: 250, colours: ["ivory", "sage"] });
+    expect(t).toContain("standalone arch prop");
+    expect(t).toContain("Floral arch.");
+    expect(t).toContain("2.4 × 0.6 × 2.5 m");
+    expect(t).toContain("ivory, sage");
+    expect(t).not.toContain("[");
+    expect(t.length).toBeLessThanOrEqual(MAX_PROMPT);
   });
 });

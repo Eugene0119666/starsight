@@ -2,18 +2,19 @@
 
 import Link from "next/link";
 import dynamic from "next/dynamic";
-import { useRef, useState } from "react";
-import { ArrowRight, Box, Camera, Copy, Plus, RotateCw, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowRight, Box, Camera, Copy, MoveDown, Plus, RotateCw, Trash2 } from "lucide-react";
 import { FitBadge } from "@/components/FitBadge";
 import { ITEM_STATUS, ItemThumb, sizeText } from "@/components/ItemThumb";
 import { Segmented } from "@/components/Segmented";
 import { SpacePlan } from "@/components/SpacePlan";
 import type { CameraView, ItemSceneHandle } from "@/components/ItemScene";
-import { checkFit, clampToSpace } from "@/lib/fit";
+import { checkFit, clampToSpace, footprint } from "@/lib/fit";
 import { fmtSen, itemQuote } from "@/lib/quote";
 import { newId } from "@/lib/seed";
 import type { Item, Placement, Rotation, WeddingEvent } from "@/lib/types";
 import { kitOf } from "@/lib/venue-kit";
+import { areaCentre, areaFor, clampToArea, venueModelOf, type Area, type VenueFit } from "@/lib/venue-model";
 
 const ROTATIONS: Rotation[] = [0, 90, 180, 270];
 
@@ -38,7 +39,14 @@ export function ItemsStep({
   next: () => void;
 }) {
   const [selected, setSelected] = useState<string | null>(ev.placements[0]?.id ?? null);
-  const [view, setView] = useState<PlanView>("top");
+  const venueUrl = venueModelOf(ev.space);
+  const [view, setView] = useState<PlanView>(venueUrl ? "3d" : "top");
+  const [cutaway, setCutaway] = useState(true);
+  const [areaKey, setAreaKey] = useState<string | null>(null);
+  const venue = useVenueFit(venueUrl, ev.space.widthCm);
+  const fit = venue?.fit ?? null;
+  /** The area new items go on, outlined in 3D. Only with a venue model. */
+  const area = fit ? areaFor(fit.areas, areaKey) : null;
   const scene = useRef<ItemSceneHandle>(null);
   const capture = () => {
     const shot = scene.current?.capture();
@@ -56,24 +64,43 @@ export function ItemsStep({
   const setPlacements = (placements: Placement[]) => update({ placements });
   const patch = (id: string, p: Partial<Placement>) => setPlacements(ev.placements.map((x) => (x.id === id ? { ...x, ...p } : x)));
 
+  /** Where an item can go: inside the space, and on a venue model also on its area. */
+  const placeOn = (it: Item, a: Area | null, pos: Pick<Placement, "xCm" | "zCm" | "rotationDeg">) => {
+    const inSpace = clampToSpace(it, ev.space, pos);
+    const c = a ? clampToArea(footprint(it, pos.rotationDeg), a, inSpace) : inSpace;
+    return { xCm: Math.round(c.xCm), zCm: Math.round(c.zCm) };
+  };
+  const areaOf = (p: Placement) => (fit ? areaFor(fit.areas, p.area) : null);
+
   const add = (it: Item) => {
-    const pos = clampToSpace(it, ev.space, { xCm: 0, zCm: 0, rotationDeg: 0 });
-    const p: Placement = { id: newId("pl"), itemId: it.id, qty: 1, xCm: Math.round(pos.xCm), zCm: Math.round(pos.zCm), rotationDeg: 0, tint: null };
+    const start = area ? areaCentre(area) : { xCm: 0, zCm: 0 };
+    const p: Placement = { id: newId("pl"), itemId: it.id, qty: 1, ...placeOn(it, area, { ...start, rotationDeg: 0 }), rotationDeg: 0, tint: null, ...(area ? { area: area.key } : {}) };
     setPlacements([...ev.placements, p]);
     setSelected(p.id);
   };
   const duplicate = (p: Placement) => {
     const it = byId.get(p.itemId);
-    const shifted = it ? clampToSpace(it, ev.space, { xCm: p.xCm + 50, zCm: p.zCm, rotationDeg: p.rotationDeg }) : { xCm: p.xCm, zCm: p.zCm };
-    const copy = { ...p, id: newId("pl"), xCm: Math.round(shifted.xCm), zCm: Math.round(shifted.zCm) };
+    const shifted = it ? placeOn(it, areaOf(p), { xCm: p.xCm + 50, zCm: p.zCm, rotationDeg: p.rotationDeg }) : { xCm: p.xCm, zCm: p.zCm };
+    const copy = { ...p, id: newId("pl"), ...shifted };
     setPlacements([...ev.placements, copy]);
     setSelected(copy.id);
   };
   const rotate = (p: Placement) => {
     const r = ROTATIONS[(ROTATIONS.indexOf(p.rotationDeg) + 1) % 4];
     const it = byId.get(p.itemId);
-    const pos = it ? clampToSpace(it, ev.space, { ...p, rotationDeg: r }) : p;
-    patch(p.id, { rotationDeg: r, xCm: Math.round(pos.xCm), zCm: Math.round(pos.zCm) });
+    patch(p.id, { rotationDeg: r, ...(it ? placeOn(it, areaOf(p), { ...p, rotationDeg: r }) : {}) });
+  };
+  const remove = (id: string) => setPlacements(ev.placements.filter((x) => x.id !== id));
+  /** Put the selected item on the area picked in "Place on", in its middle. */
+  const moveHere = () => {
+    const p = ev.placements.find((x) => x.id === selected);
+    const it = p && byId.get(p.itemId);
+    if (!p || !it || !area) return;
+    patch(p.id, { area: area.key, ...placeOn(it, area, { ...areaCentre(area), rotationDeg: p.rotationDeg }) });
+  };
+  const byPlacement = (fn: (p: Placement) => void) => (id: string) => {
+    const p = ev.placements.find((x) => x.id === id);
+    if (p) fn(p);
   };
   /** Whole number in range; keeps the old value while the field holds something like "-" or "". */
   const int = (v: string, min: number, max: number, prev: number) => {
@@ -83,7 +110,9 @@ export function ItemsStep({
 
   const kit = kitOf(ev.space);
   const spaceName =
-    ev.space.kind === "table" ? `Round table, ${ev.space.widthCm} cm across` : `${ev.space.kind === "stage" ? "Stage wall" : (kit?.name ?? "Room")}, ${ev.space.widthCm} × ${ev.space.depthCm} cm`;
+    ev.space.kind === "table"
+      ? `Round table, ${ev.space.widthCm} cm across`
+      : `${ev.space.kind === "stage" ? "Stage wall" : venueUrl ? "Venue model" : (kit?.name ?? "Room")}, ${ev.space.widthCm} × ${ev.space.depthCm} cm`;
 
   return (
     <section className="card p-6">
@@ -131,6 +160,25 @@ export function ItemsStep({
               </div>
             )}
           </div>
+          {view === "3d" && venueUrl && (
+            <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-canvas px-3 py-2 text-xs">
+              {fit ? (
+                <>
+                  <span className="font-semibold">Place on</span>
+                  <Segmented value={area?.key ?? ""} onChange={setAreaKey} options={fit.areas.map((a) => ({ v: a.key, label: a.label }))} />
+                  <button type="button" className="btn-ghost px-3 py-1.5 text-xs" disabled={!selected} onClick={moveHere} title="Puts the selected item in the middle of this area">
+                    <MoveDown className="h-3.5 w-3.5" /> Move selected here
+                  </button>
+                  <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-muted">
+                    <input type="checkbox" checked={cutaway} onChange={(e) => setCutaway(e.target.checked)} className="accent-forest" />
+                    Cutaway
+                  </label>
+                </>
+              ) : (
+                <span className={venue?.error ? "text-red-300" : "text-muted"}>{venue?.error ? `The venue model did not load: ${venue.error}` : "Loading the venue model…"}</span>
+              )}
+            </div>
+          )}
           {view === "top" ? (
             <SpacePlan
               space={ev.space}
@@ -150,14 +198,21 @@ export function ItemsStep({
                 selectedId={selected}
                 onSelect={setSelected}
                 onMove={(id, xCm, zCm) => patch(id, { xCm, zCm })}
+                cutaway={cutaway}
+                activeArea={area?.key ?? null}
+                onRotate={byPlacement(rotate)}
+                onDuplicate={byPlacement(duplicate)}
+                onRemove={remove}
               />
-              <SelectedTag ev={ev} byId={byId} selected={selected} />
+              <SelectedTag ev={ev} byId={byId} selected={selected} areaLabel={fit ? (p: Placement) => areaFor(fit.areas, p.area)?.label ?? null : null} />
             </div>
           )}
           <p className="mt-2 text-xs text-muted">
             {view === "top"
               ? "Top view, to scale. Drag an item to move it. Each badge checks one unit of the item."
-              : kit
+              : venueUrl
+                ? "3D, to scale: the venue model is sized to the measured width. The walls facing you and the roof step aside as you turn the view (untick Cutaway to see it whole). New items go on the area picked in Place on, and stay on it when dragged. Use the buttons above the selected item to rotate, copy or remove it."
+                : kit
                 ? `3D, to scale. ${kit.type === "garden" ? "The dashed line on the grass is the measured area." : "The court lines are drawn at their real size (13.4 × 6.1 m)."} Drag an item to move it, drag elsewhere to look around. Each placement shows one unit.`
                 : "3D, to scale, 1 m grid. Drag an item to move it, drag elsewhere to look around. Items with a Hi3D model show the real shape; the rest are stand-ins at their size. Each placement shows one unit."}
           </p>
@@ -169,7 +224,7 @@ export function ItemsStep({
               {ev.placements.map((p) => {
                 const it = byId.get(p.itemId);
                 if (!it) return null;
-                const fit = checkFit(it, ev.space, p);
+                const fitRes = checkFit(it, ev.space, p);
                 return (
                   <div key={p.id} onClick={() => setSelected(p.id)} className={`grid gap-3 px-4 py-3 ${p.id === selected ? "bg-sage-tint" : ""}`}>
                     <div className="flex min-w-0 items-start gap-3">
@@ -180,7 +235,8 @@ export function ItemsStep({
                           {it.vendor} · {sizeText(it)} · {fmtSen(it.priceSen)} each
                         </div>
                         <div className="mt-1.5 flex flex-wrap items-center gap-2">
-                          <FitBadge result={fit} />
+                          <FitBadge result={fitRes} />
+                          {fit && <span className="text-[11px] text-muted">on the {areaFor(fit.areas, p.area)?.label.toLowerCase() ?? "floor"}</span>}
                           {it.status !== "approved" && <span className={`text-[11px] ${ITEM_STATUS[it.status].tone}`}>{ITEM_STATUS[it.status].label}</span>}
                         </div>
                       </div>
@@ -212,7 +268,7 @@ export function ItemsStep({
                       <IconBtn label={`Duplicate ${it.name}`} onClick={() => duplicate(p)}>
                         <Copy className="h-4 w-4" />
                       </IconBtn>
-                      <IconBtn label={`Remove ${it.name}`} onClick={() => setPlacements(ev.placements.filter((x) => x.id !== p.id))} danger>
+                      <IconBtn label={`Remove ${it.name}`} onClick={() => remove(p.id)} danger>
                         <Trash2 className="h-4 w-4" />
                       </IconBtn>
                     </div>
@@ -232,7 +288,7 @@ export function ItemsStep({
           </div>
           <div className="divide-y divide-line rounded-2xl border border-line">
             {approved.map((it) => {
-              const fit = checkFit(it, ev.space);
+              const fitRes = checkFit(it, ev.space);
               return (
                 <div key={it.id} className="flex items-center gap-3 px-3 py-2.5">
                   <ItemThumb item={it} className="h-10 w-10" />
@@ -241,7 +297,7 @@ export function ItemsStep({
                     <div className="truncate text-xs text-muted">
                       {sizeText(it)} · {fmtSen(it.priceSen)}
                     </div>
-                    {!fit.fits && <div className="text-[11px] text-red-300">Will not fit this space</div>}
+                    {!fitRes.fits && <div className="text-[11px] text-red-300">Will not fit this space</div>}
                   </div>
                   <button className="btn-ghost px-2.5 py-1.5" onClick={() => add(it)} aria-label={`Add ${it.name}`}>
                     <Plus className="h-4 w-4" />
@@ -278,8 +334,31 @@ export function ItemsStep({
   );
 }
 
+/**
+ * The venue model's fit for the items step, loaded here too so the areas are known in the top view as well. The GLB
+ * is cached, so the 3D view does not download it again.
+ */
+function useVenueFit(url: string | null, widthCm: number): { fit: VenueFit | null; error: string | null } | null {
+  const [state, setState] = useState<{ key: string; fit: VenueFit | null; error: string | null } | null>(null);
+  const key = `${url}|${widthCm}`;
+  useEffect(() => {
+    if (!url) return;
+    let live = true;
+    import("@/lib/venue-load")
+      .then((m) => m.loadVenueFit(url, widthCm))
+      .then(
+        (fit) => live && setState({ key, fit, error: null }),
+        (e: unknown) => live && setState({ key, fit: null, error: e instanceof Error ? e.message : "Could not load it." }),
+      );
+    return () => {
+      live = false;
+    };
+  }, [url, widthCm, key]);
+  return url && state?.key === key ? state : null;
+}
+
 /** Name and fit of the selected item, over the 3D view. */
-function SelectedTag({ ev, byId, selected }: { ev: WeddingEvent; byId: Map<string, Item>; selected: string | null }) {
+function SelectedTag({ ev, byId, selected, areaLabel }: { ev: WeddingEvent; byId: Map<string, Item>; selected: string | null; areaLabel: ((p: Placement) => string | null) | null }) {
   const p = ev.placements.find((x) => x.id === selected);
   const it = p && byId.get(p.itemId);
   if (!p || !it) return null;
@@ -291,6 +370,7 @@ function SelectedTag({ ev, byId, selected }: { ev: WeddingEvent; byId: Map<strin
         {p.qty > 1 ? ` ×${p.qty}` : ""}
       </span>
       <FitBadge result={checkFit(it, ev.space, p)} />
+      {areaLabel && <span className="text-muted">on the {areaLabel(p)?.toLowerCase() ?? "floor"}</span>}
       {!it.modelUrl && <span className="text-muted">stand-in, no model yet</span>}
     </div>
   );

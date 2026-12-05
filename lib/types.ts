@@ -64,6 +64,11 @@ export interface Space {
   heightCm: number;
   /** Venue look for a room: a hall built from separate Hi3D elements (lib/venue-kit). Missing or null = plain room. */
   kit?: "village-hall" | "flower-garden" | null;
+  /**
+   * Venue look for a room: the whole venue as one GLB (a built-in path or "asset:…"), scaled to the measured width
+   * (lib/venue-model). Takes the place of the kit when set. Missing or null = no venue model.
+   */
+  venueModel?: string | null;
 }
 
 /** review = waiting for the vendor's check; needs-model = shape is wrong, regenerate with Hi3D and replace the GLB (part B). */
@@ -105,6 +110,8 @@ export interface Placement {
   rotationDeg: Rotation;
   /** Optional colour tint for the 3D viewer (part B). null = original colours. */
   tint: string | null;
+  /** Area of the venue model the item stands on ("floor", "stage", "lawn"). Missing or null = the floor. */
+  area?: string | null;
 }
 
 export interface Theme {

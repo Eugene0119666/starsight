@@ -21,6 +21,7 @@ import {
   readRpcReply,
   readTask,
   toolOutput,
+  type Reference,
 } from "./core";
 
 /**
@@ -297,11 +298,16 @@ const QUOTE_TTL = 30 * 60_000;
 const quoteKey = (id: string) => `hi3d:quote:${id}`;
 
 /** Upload the item's photo and get Hi3D's free quote for one model. Nothing is charged here. */
-export async function quoteModel(imageBase64: string, mime: string): Promise<{ quoteId: string; credits: number; balance: number | null }> {
-  const up = await callTool("upload_input", { image_base64: imageBase64, mime_type: mime });
-  const fileToken = findField(up, ["file_token", "fileToken"]);
-  if (typeof fileToken !== "string") throw new Hi3dError("Hi3D did not take the photo.", "bad_reply");
-  const q = readQuote(await callTool("quote_generation", { file_tokens: [fileToken], ...GENERATION }));
+export async function quoteModel(references: Reference[], prompt = ""): Promise<{ quoteId: string; credits: number; balance: number | null }> {
+  // one upload per picture, in order (front, back, left, right); Hi3D builds one model from all of them
+  const tokens: string[] = [];
+  for (const r of references) {
+    const up = await callTool("upload_input", { image_base64: r.image, mime_type: r.mime });
+    const fileToken = findField(up, ["file_token", "fileToken"]);
+    if (typeof fileToken !== "string") throw new Hi3dError("Hi3D did not take the picture.", "bad_reply");
+    tokens.push(fileToken);
+  }
+  const q = readQuote(await callTool("quote_generation", { file_tokens: tokens, ...(prompt ? { prompt } : {}), ...GENERATION }));
   const now = Date.now();
   await kvSweep("hi3d:quote:", now - QUOTE_TTL);
   await kvSet(quoteKey(q.quoteId), JSON.stringify({ credits: q.credits, at: now }));
