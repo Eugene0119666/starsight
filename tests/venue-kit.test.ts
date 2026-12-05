@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { COURT, FLOWER_GARDEN, VILLAGE_HALL, bayCount, courtLines, gardenLayout, kitOf, kitParts, kitSpace, lawnOval, outsideLawn, roofRiseCm } from "@/lib/venue-kit";
+import { COURT, FLOWER_GARDEN, VILLAGE_HALL, bayCount, bedSide, courtLines, gardenLayout, kitOf, kitParts, kitSpace, lawnOval, outsideLawn, roofRiseCm } from "@/lib/venue-kit";
 
 const hall = kitSpace(VILLAGE_HALL);
 
@@ -121,6 +121,26 @@ describe("gardenLayout", () => {
     expect(tall.some((p) => p.kind === "tree")).toBe(true);
     expect(tall.some((p) => p.kind === "shrub")).toBe(true);
     for (const p of layout.plants) for (const s of layout.stones) expect(Math.hypot(p.xCm - s.xCm, p.zCm - s.zCm)).toBeGreaterThan(40);
+  });
+
+  it("has every kind of plant in the photo: azaleas, spikes, foliage, rhododendrons, hedges and the trees", () => {
+    const kinds = new Set(layout.plants.map((p) => p.kind));
+    for (const k of ["flower", "spike", "foliage", "shrub", "hedge", "tree", "conifer", "maple"]) expect(kinds.has(k as never)).toBe(true);
+  });
+
+  it("runs the flagstone path along the lawn's right side, with its edges matched point for point", () => {
+    const right = layout.stones.filter((s) => s.xCm > 0).length;
+    expect(right / layout.stones.length).toBeGreaterThan(0.8);
+    expect(layout.path.inner.length).toBe(layout.path.outer.length);
+    expect(layout.bed.inner.length).toBe(layout.bed.outer.length);
+    for (const s of layout.stones) expect(s.wCm).toBeGreaterThan(30);
+  });
+
+  it("names the bed round the lawn by angle", () => {
+    expect(bedSide(-Math.PI / 2)).toBe("front");
+    expect(bedSide(Math.PI / 2)).toBe("back");
+    expect(bedSide(0)).toBe("right");
+    expect(bedSide(Math.PI)).toBe("left");
   });
 
   it("gives the same garden for the same space, and more flowers round a bigger lawn", () => {
