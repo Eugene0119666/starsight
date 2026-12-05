@@ -129,7 +129,7 @@ export async function beginSignIn(redirectUri: string): Promise<string> {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        client_name: "ProtoDrop",
+        client_name: "StarSight",
         redirect_uris: [redirectUri],
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
@@ -263,7 +263,7 @@ async function post(token: string, msg: object, sessionId: string | null) {
 
 async function openSession(token: string) {
   const id = nextId++;
-  const r = await post(token, { jsonrpc: "2.0", id, method: "initialize", params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "ProtoDrop", version: "1.0" } } }, null);
+  const r = await post(token, { jsonrpc: "2.0", id, method: "initialize", params: { protocolVersion: PROTOCOL, capabilities: {}, clientInfo: { name: "StarSight", version: "1.0" } } }, null);
   const reply = readRpcReply(r.headers.get("content-type") ?? "", await r.text(), id);
   if (!r.ok || !reply || reply.error) throw new Hi3dError("Hi3D did not start a session.", "network");
   const s = { id: r.headers.get("mcp-session-id"), at: Date.now() };

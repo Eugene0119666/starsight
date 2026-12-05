@@ -1,6 +1,6 @@
 # 360° Scene Editor
 
-Standalone ProtoDrop prototype. It accepts one to four venue photos and opens an editable 360° scene. Pick a layout area, add or drag props, download GLB files, or generate props with Hi3D after confirming the credit quote.
+Standalone StarSight prototype. It accepts one to four venue photos and opens an editable 360° scene. Pick a layout area, add or drag props, download GLB files, or generate props with Hi3D after confirming the credit quote.
 
 ## Run locally
 
