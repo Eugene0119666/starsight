@@ -168,7 +168,7 @@ Before, every model meant running Hi3D in Antigravity and copying the GLB over b
 - The server confirms only quotes it got from Hi3D itself, each once, within 30 minutes, and never above `HI3D_MAX_CREDITS` (default 60), whatever the browser sends.
 - A model already paid for is remembered in the browser, so a reload carries on following it instead of paying again.
 
-**Where things are kept:** the sign-in in Postgres (`pd_kv`) or, without a database, in `.data/kv.json` (ignored by git, file mode 600). It is always encrypted with AES-256-GCM, using `HI3D_SECRET` or else the admin key. Finished models are shrunk inside the server (`lib/server/model-shrink.ts`, the same steps as `npm run shrink-model` and a byte-identical result: the 40.6 MB pelamin comes out at 0.47 MB in about 2 s, using about 1.1 GB of memory) and kept in Blob or `.data/files/`, so fetching one again costs nothing.
+**Where things are kept:** the sign-in in Postgres (`pd_kv`) or, without a database, in `.data/kv.json` (ignored by git, file mode 600). It is always encrypted with AES-256-GCM, using `HI3D_SECRET` or else the admin key. Finished models are shrunk inside the server (`lib/server/model-shrink.ts`, the same steps as `npm run shrink-model` and a byte-identical result: the 40.6 MB pelamin comes out at 0.47 MB in about 2 s; textures are resized first, so it peaks at about 650 MB of memory, well inside a Vercel Hobby function) and kept in Blob or `.data/files/`, so fetching one again costs nothing.
 
 **Trying it on this computer:** put `HI3D_ADMIN_KEY=<openssl rand -hex 16>` in `.env.local`, run `npm run build && npm start`, open `http://localhost:3000/assets`, type the key, press Connect Hi3D and sign in. The balance check and the price are free.
 
