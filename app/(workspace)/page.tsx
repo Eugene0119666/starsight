@@ -33,7 +33,6 @@ export default function OverviewPage() {
     { label: "Approved by client", value: String(d.approved) },
     { label: "Changes requested", value: String(d.changesRequested) },
     { label: "Median time to send a link", value: d.medianMinutesToLink === null ? "—" : `${d.medianMinutesToLink} min` },
-    { label: "Items waiting for review", value: String(d.itemsInReview + d.itemsNeedModel), href: "/items" },
     { label: "Placed items that do not fit", value: String(d.placementsNotFitting), bad: d.placementsNotFitting > 0 },
   ];
 
@@ -113,23 +112,12 @@ export default function OverviewPage() {
 
         <h3 className="mt-9 text-lg font-bold">Studio numbers</h3>
         <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-          {stats.map((s) => {
-            const body = (
-              <>
-                <div className="text-xs text-muted">{s.label}</div>
-                <div className={`mt-1 text-2xl font-bold tabular-nums ${s.bad ? "text-red-300" : ""}`}>{s.value}</div>
-              </>
-            );
-            return s.href ? (
-              <Link key={s.label} href={s.href} className="card p-4 transition hover:border-sage/50">
-                {body}
-              </Link>
-            ) : (
-              <div key={s.label} className="card p-4">
-                {body}
-              </div>
-            );
-          })}
+          {stats.map((s) => (
+            <div key={s.label} className="card p-4">
+              <div className="text-xs text-muted">{s.label}</div>
+              <div className={`mt-1 text-2xl font-bold tabular-nums ${s.bad ? "text-red-300" : ""}`}>{s.value}</div>
+            </div>
+          ))}
         </div>
 
         <div className="mt-9 flex items-center justify-between">

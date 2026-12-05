@@ -13,6 +13,7 @@ export interface Layout {
   tableShape: TableShape;
   focal: Focal;
   aisle: boolean;
+  chairs?: boolean;
   florals: Florals;
   lighting: Lighting;
 }
