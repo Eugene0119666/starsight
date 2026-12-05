@@ -193,7 +193,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
   const propsRef = useRef(props);
   propsRef.current = props;
   const venueUrl = bare ? null : venueModelOf(space);
-  const spaceKey = `${space.kind}|${space.widthCm}|${space.depthCm}|${space.heightCm}|${space.kit ?? ""}|${venueUrl ?? ""}|${bare}`;
+  const spaceKey = `${space.kind}|${space.widthCm}|${space.depthCm}|${space.heightCm}|${space.kit ?? ""}|${space.pieces ? JSON.stringify(space.pieces) : ""}|${venueUrl ?? ""}|${bare}`;
   /** The loaded venue model's fit, so items and the area outline update when it arrives. */
   const [venueFit, setVenueFit] = useState<VenueFit | null>(null);
   const gizmo = !!(props.onRotate || props.onDuplicate || props.onRemove);

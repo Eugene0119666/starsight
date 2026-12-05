@@ -77,18 +77,31 @@ export interface VisionPhoto {
   data: string;
 }
 
-export interface VisionRequest {
+export interface VisionRequest<P = ScenePlan> {
   photos: VisionPhoto[];
   sizes: { widthCm: number; depthCm: number; heightCm: number };
   notes: string;
   /** The plan Claude gave last time, sent back with a change request so it is revised instead of read afresh. */
-  previous: ScenePlan | null;
+  previous: P | null;
   /** What the planner wants changed in the previous plan. */
   change: string;
 }
 
-/** Check a request body from the browser. Returns the cleaned request, or a message for the planner. */
-export function readVisionRequest(body: unknown): { ok: true; req: VisionRequest } | { ok: false; error: string } {
+/** A previous simple-shapes plan sent back for a change, checked like a fresh answer; null if it cannot be used. */
+export function readScenePrevious(raw: unknown): ScenePlan | null {
+  const parsed = ScenePlanSchema.safeParse(raw);
+  const checked = parsed.success ? checkPlan(parsed.data) : null;
+  return checked?.ok && JSON.stringify(checked.plan).length <= VISION_LIMITS.maxPlanChars ? checked.plan : null;
+}
+
+/**
+ * Check a request body from the browser. Returns the cleaned request, or a message for the planner. `readPrevious`
+ * checks the plan sent back for a change: simple shapes by default, or a venue's pieces (lib/vision-pieces).
+ */
+export function readVisionRequest<P = ScenePlan>(
+  body: unknown,
+  readPrevious: (raw: unknown) => P | null = readScenePrevious as (raw: unknown) => P | null,
+): { ok: true; req: VisionRequest<P> } | { ok: false; error: string } {
   const b = (body ?? {}) as Record<string, unknown>;
   const photos = Array.isArray(b.photos) ? b.photos : [];
   if (photos.length === 0) return { ok: false, error: "Add at least the front photo." };
@@ -114,12 +127,10 @@ export function readVisionRequest(body: unknown): { ok: true; req: VisionRequest
   if (widthCm === null || depthCm === null || heightCm === null) return { ok: false, error: "The space sizes must be between 1 m and 100 m." };
   const notes = typeof b.notes === "string" ? b.notes.slice(0, VISION_LIMITS.maxNotes) : "";
   const change = typeof b.change === "string" ? b.change.trim().slice(0, VISION_LIMITS.maxNotes) : "";
-  let previous: ScenePlan | null = null;
+  let previous: P | null = null;
   if (b.previous !== undefined && b.previous !== null) {
-    const parsed = ScenePlanSchema.safeParse(b.previous);
-    const checked = parsed.success ? checkPlan(parsed.data) : null;
-    if (!checked?.ok || JSON.stringify(checked.plan).length > VISION_LIMITS.maxPlanChars) return { ok: false, error: "The previous venue could not be read. Build it again from the photos." };
-    previous = checked.plan;
+    previous = readPrevious(b.previous);
+    if (previous === null) return { ok: false, error: "The previous venue could not be read. Build it again from the photos." };
   }
   if (previous && !change) return { ok: false, error: "Say what to change in the venue." };
   if (!previous && change) return { ok: false, error: "There is no earlier venue to change. Build it from the photos first." };
@@ -127,7 +138,7 @@ export function readVisionRequest(body: unknown): { ok: true; req: VisionRequest
 }
 
 /** The user turn: each photo introduced by its direction, then the measured sizes and the notes as reference data. */
-export function visionUserContent(req: VisionRequest) {
+export function visionUserContent(req: VisionRequest<unknown>) {
   const content: ({ type: "text"; text: string } | { type: "image"; source: { type: "base64"; media_type: VisionPhoto["mediaType"]; data: string } })[] = [];
   req.photos.forEach((p, i) => {
     content.push({ type: "text", text: `Image ${i + 1}: ${p.direction} view.` });

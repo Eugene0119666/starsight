@@ -51,7 +51,7 @@ import { fmtSen, itemQuote, toSen } from "@/lib/quote";
 import { LANGS, clientMessage, whatsappLink, type Lang } from "@/lib/messages";
 import { defaultSpace } from "@/lib/seed";
 import { useShareStorage, useSyncState, type SyncState } from "@/lib/share-client";
-import { KITS, kitOf, kitSpace, type KitId } from "@/lib/venue-kit";
+import { KITS, kitOf, kitSpace, piecesSpace, type KitId } from "@/lib/venue-kit";
 import { SAMPLE_HALL, venueDeviation, venueModelOf, type VenueFit } from "@/lib/venue-model";
 import { findModel, useAssets } from "@/lib/asset-store";
 import { modelRefOf } from "@/lib/assets";
@@ -411,30 +411,40 @@ function SpaceFields({ ev, update }: Omit<StepProps, "next">) {
   );
 }
 
-type Look = "plain" | KitId | "model";
+type Look = "plain" | KitId | "photo" | "model";
 const LOOKS: { v: Look; label: string }[] = [
   { v: "plain", label: "Plain room" },
   ...Object.values(KITS).map((k) => ({ v: k.id, label: k.name })),
+  { v: "photo", label: "From a photo (Claude)" },
   { v: "model", label: "Venue model (GLB)" },
 ];
 
 /**
- * How the space is drawn in 3D: a plain room, a venue built in code from one photo around the measured floor, or the
- * whole venue as one GLB (the sample hall from Jinyang's editor, or the planner's own), scaled to the measured width.
+ * How the space is drawn in 3D: a plain room, a venue built in code from one photo around the measured floor, a venue
+ * Claude vision reads from the planner's own photo and the same code draws (components/SceneFromPhotos, pieces), or
+ * the whole venue as one GLB (the sample hall from Jinyang's editor, or the planner's own), scaled to the measured width.
  */
 function VenueLook({ sp, eventId, name, update }: { sp: Space; eventId: string; name: string; update: StepProps["update"] }) {
+  const [wantPhoto, setWantPhoto] = useState(false);
   const kit = kitOf(sp);
   const model = venueModelOf(sp);
-  const look: Look = model ? "model" : (kit?.id ?? "plain");
-  const pick = (v: Look) =>
+  const look: Look = model ? "model" : sp.pieces || wantPhoto ? "photo" : (kit?.id ?? "plain");
+  const pick = (v: Look) => {
+    setWantPhoto(v === "photo");
+    if (v === "photo") {
+      // a plain room at the measured size until Claude has read the photo
+      if (!sp.pieces) update({ space: { ...sp, kit: null, venueModel: null, pieces: null } });
+      return;
+    }
     update({
       space:
         v === "plain"
-          ? { ...sp, kit: null, venueModel: null }
+          ? { ...sp, kit: null, venueModel: null, pieces: null }
           : v === "model"
             ? { kind: "room", ...SAMPLE_HALL.space, kit: null, venueModel: SAMPLE_HALL.url }
             : kitSpace(KITS[v]),
     });
+  };
   return (
     <div className="mt-4 border-t border-line pt-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -449,6 +459,7 @@ function VenueLook({ sp, eventId, name, update }: { sp: Space; eventId: string; 
           {kit.about} {kit.sizeNote}
         </p>
       )}
+      {look === "photo" && <SceneFromPhotos draftKey={eventId} sp={sp} name={name} mode="pieces" onPieces={(p) => update({ space: piecesSpace(p) })} />}
       {model && <VenueModelPanel sp={sp} model={model} eventId={eventId} name={name} update={update} />}
     </div>
   );

@@ -6,6 +6,8 @@ import { AssetError, addFile } from "@/lib/asset-store";
 import { modelRefOf } from "@/lib/assets";
 import { PHOTO_MAX_BYTES, PHOTO_TYPES, shrinkImage } from "@/lib/image";
 import { PHOTO_DIRECTIONS, VISION_LIMITS, type PhotoDirection, type ScenePlan } from "@/lib/vision-scene";
+import { piecesSummary } from "@/lib/vision-pieces";
+import type { VenuePieces } from "@/lib/venue-kit";
 import type { Space } from "@/lib/types";
 
 /**
@@ -17,13 +19,19 @@ import type { Space } from "@/lib/types";
  * As in the editor, the planner can build again from the same photos ("Read again", a fresh read), or send the last
  * answer back with a change request ("Change it") so Claude revises that venue instead of starting over. The photos,
  * notes and last answer stay in memory per event while the page is open, so closing the panel loses nothing.
+ *
+ * Two ways to build: "pieces" asks Claude which of the kit's coded pieces the venue has, with sizes and colours, and
+ * the kit's code draws them in detail (lib/vision-pieces); "shapes" asks for simple boxes, cylinders and spheres,
+ * saved as a GLB. The photos and notes are shared between the two; each keeps its own last answer.
  */
+export type VisionMode = "pieces" | "shapes";
 
 /** Long side the photos are sent at: about 1,600 image tokens for a 4:3 photo (28 × 28 px per token). */
 const SEND_PX = 1280;
 
 interface Reply {
-  plan: ScenePlan;
+  plan?: ScenePlan;
+  pieces?: VenuePieces;
   /** Parts left out because they could not be drawn. */
   dropped?: number;
   model: string;
@@ -34,10 +42,11 @@ interface Reply {
 interface Draft {
   photos: Partial<Record<PhotoDirection, string>>;
   notes: string;
-  last: ScenePlan | null;
-  version: number;
+  shapes: { last: ScenePlan | null; version: number };
+  pieces: { last: VenuePieces | null; version: number };
 }
 const drafts = new Map<string, Draft>();
+const emptyDraft = (): Draft => ({ photos: {}, notes: "", shapes: { last: null, version: 0 }, pieces: { last: null, version: 0 } });
 
 /** Cut a name at a word boundary so it fits, with an ellipsis. */
 function shorten(s: string, max: number): string {
@@ -47,19 +56,36 @@ function shorten(s: string, max: number): string {
   return `${(space > max / 2 ? cut.slice(0, space) : cut).replace(/[\s(,:;-]+$/, "")}…`;
 }
 
-export function SceneFromPhotos({ draftKey, sp, name, onBuilt, onClose }: { draftKey: string; sp: Space; name: string; onBuilt: (ref: string) => void; onClose: () => void }) {
-  const [draft] = useState<Draft>(() => drafts.get(draftKey) ?? { photos: {}, notes: "", last: null, version: 0 });
+export function SceneFromPhotos({
+  draftKey,
+  sp,
+  name,
+  mode = "shapes",
+  onBuilt,
+  onPieces,
+  onClose,
+}: {
+  draftKey: string;
+  sp: Space;
+  name: string;
+  mode?: VisionMode;
+  onBuilt?: (ref: string) => void;
+  onPieces?: (pieces: VenuePieces) => void;
+  onClose?: () => void;
+}) {
+  const [draft] = useState<Draft>(() => drafts.get(draftKey) ?? emptyDraft());
   const [photos, setPhotos] = useState(draft.photos);
   const [notes, setNotes] = useState(draft.notes);
-  const [last, setLast] = useState(draft.last);
-  const [version, setVersion] = useState(draft.version);
+  const [shapes, setShapes] = useState(draft.shapes);
+  const [piecesDraft, setPiecesDraft] = useState(draft.pieces);
+  const { last, version } = mode === "pieces" ? piecesDraft : shapes;
   const [change, setChange] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    drafts.set(draftKey, { photos, notes, last, version });
-  }, [draftKey, photos, notes, last, version]);
+    drafts.set(draftKey, { photos, notes, shapes, pieces: piecesDraft });
+  }, [draftKey, photos, notes, shapes, piecesDraft]);
 
   const pick = async (dir: PhotoDirection, file: File | undefined) => {
     if (!file) return;
@@ -87,23 +113,32 @@ export function SceneFromPhotos({ draftKey, sp, name, onBuilt, onClose }: { draf
         notes: notes.trim(),
         ...(revise && last ? { previous: last, change: change.trim() } : {}),
       };
-      const res = await fetch("/api/vision/scene", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const res = await fetch(mode === "pieces" ? "/api/vision/pieces" : "/api/vision/scene", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const json = (await res.json().catch(() => null)) as (Reply & { message?: string }) | null;
-      if (!res.ok || !json?.plan) throw new Error(json?.message ?? `The server answered ${res.status}.`);
+      if (!res.ok || !(mode === "pieces" ? json?.pieces : json?.plan)) throw new Error(json?.message ?? `The server answered ${res.status}.`);
+      const cost = json!.costUsd === null ? "" : `, about US$${json!.costUsd.toFixed(3)}`;
+      const by = `Read by ${json!.model}: ${json!.usage.input.toLocaleString()} tokens in, ${json!.usage.output.toLocaleString()} out${cost}.`;
+      if (mode === "pieces") {
+        const pieces = json!.pieces!;
+        onPieces?.(pieces);
+        setPiecesDraft({ last: pieces, version: version + 1 });
+        if (revise) setChange("");
+        setNote({ ok: true, text: `${revise ? "Changed" : "Built"} as ${piecesSummary(pieces)}, ${pieces.widthCm} × ${pieces.depthCm} × ${pieces.heightCm} cm. ${by}` });
+        return;
+      }
+      if (!json?.plan) return;
       const { buildSceneGlb } = await import("@/lib/vision-scene-3d");
       const glb = await buildSceneGlb(json.plan);
       const next = version + 1;
       const tag = next > 1 ? `Venue (Claude vision) v${next}` : "Venue (Claude vision)";
       const title = name.trim() ? shorten(`${tag}: ${name.trim()}`, 58) : tag;
       const { asset } = await addFile(new File([glb], `${title}.glb`, { type: "model/gltf-binary" }));
-      onBuilt(modelRefOf(asset));
-      setLast(json.plan);
-      setVersion(next);
+      onBuilt?.(modelRefOf(asset));
+      setShapes({ last: json.plan, version: next });
       if (revise) setChange("");
-      const cost = json.costUsd === null ? "" : `, about US$${json.costUsd.toFixed(3)}`;
       setNote({
         ok: true,
-        text: `${revise ? "Changed" : "Built"} from ${json.plan.parts.length} parts${json.dropped ? ` (${json.dropped} broken ${json.dropped === 1 ? "part" : "parts"} left out)` : ""} and saved to Assets as “${asset.name}”; earlier versions stay in Assets. Read by ${json.model}: ${json.usage.input.toLocaleString()} tokens in, ${json.usage.output.toLocaleString()} out${cost}.`,
+        text: `${revise ? "Changed" : "Built"} from ${json.plan.parts.length} parts${json.dropped ? ` (${json.dropped} broken ${json.dropped === 1 ? "part" : "parts"} left out)` : ""} and saved to Assets as “${asset.name}”; earlier versions stay in Assets. ${by}`,
       });
     } catch (e) {
       setNote({ ok: false, text: e instanceof AssetError || e instanceof Error ? e.message : "The venue could not be built." });
@@ -117,16 +152,20 @@ export function SceneFromPhotos({ draftKey, sp, name, onBuilt, onClose }: { draf
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-1.5 text-sm font-semibold">
-            <Sparkles className="h-4 w-4 text-sage" /> Build the venue with Claude vision
+            <Sparkles className="h-4 w-4 text-sage" /> {mode === "pieces" ? "Draw the venue from a photo with Claude vision" : "Build the venue with Claude vision"}
           </div>
           <p className="text-muted">
-            Add up to four photos. Claude reads them and answers with the venue as simple 3D shapes at the measured {sp.widthCm} × {sp.depthCm} × {sp.heightCm} cm, which is saved to Assets as a model. The photos go to the
-            server and to Anthropic&apos;s API for this one read; each read is a paid call on the server&apos;s key.
+            {mode === "pieces"
+              ? `Add a photo (up to four). Claude looks at it and picks the venue's pieces: stage, curtains, windows, roof trusses, court lines, lights, or for a garden the flower beds, shrubs, trees and path, with their colours. The code then draws each piece in detail at the measured ${sp.widthCm} × ${sp.depthCm} × ${sp.heightCm} cm.`
+              : `Add up to four photos. Claude reads them and answers with the venue as simple 3D shapes at the measured ${sp.widthCm} × ${sp.depthCm} × ${sp.heightCm} cm, which is saved to Assets as a model.`}{" "}
+            The photos go to the server and to Anthropic&apos;s API for this one read; each read is a paid call on the server&apos;s key.
           </p>
         </div>
-        <button type="button" className="rounded-lg p-1 text-muted hover:text-ink" aria-label="Close Claude vision" onClick={onClose}>
-          <X className="h-4 w-4" />
-        </button>
+        {onClose && (
+          <button type="button" className="rounded-lg p-1 text-muted hover:text-ink" aria-label="Close Claude vision" onClick={onClose}>
+            <X className="h-4 w-4" />
+          </button>
+        )}
       </div>
 
       <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -171,7 +210,11 @@ export function SceneFromPhotos({ draftKey, sp, name, onBuilt, onClose }: { draf
       </label>
 
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <p className="text-muted">The shapes are simple boxes, cylinders and spheres, so the venue looks blocky, and it is Claude&apos;s reading of the photos, not a measurement.</p>
+        <p className="text-muted">
+          {mode === "pieces"
+            ? "Claude only chooses the pieces and colours; the code draws them. Sizes stay the ones you measured."
+            : "The shapes are simple boxes, cylinders and spheres, so the venue looks blocky, and it is Claude's reading of the photos, not a measurement."}
+        </p>
         <button type="button" className={`${last ? "btn-ghost" : "btn-primary"} ml-auto px-4 py-2 text-xs`} disabled={busy || !photos.front} onClick={() => build(false)}>
           {last ? <RefreshCw className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />} {busy ? "Reading…" : last ? "Read again" : count > 1 ? `Read ${count} photos` : "Read the photo"}
         </button>
@@ -186,7 +229,7 @@ export function SceneFromPhotos({ draftKey, sp, name, onBuilt, onClose }: { draf
               className="mt-1 w-full rounded-lg border border-line bg-canvas p-2"
               rows={2}
               maxLength={VISION_LIMITS.maxNotes}
-              placeholder="For example: the stage is on the left wall, not the front; add the two pillars by the door."
+              placeholder={mode === "pieces" ? "For example: windows on both sides; green stage curtains; no court lines." : "For example: the stage is on the left wall, not the front; add the two pillars by the door."}
               value={change}
               disabled={busy}
               onChange={(e) => setChange(e.target.value)}
