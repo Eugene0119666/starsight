@@ -1,8 +1,16 @@
 import { NextResponse } from "next/server";
-import { guarded, noStore } from "@/lib/hi3d/http";
-import { MAX_CREDITS, connection } from "@/lib/hi3d/server";
+import { getCreditSummary } from "@/lib/credits/server";
+import { guardedUser, noStore } from "@/lib/hi3d/http";
+import { plannerConnectionStatus } from "@/lib/hi3d/server";
 
-/** Is Hi3D connected, and how many credits are left? The balance check is free. */
+/**
+ * GET /api/hi3d/status
+ * Planner-safe availability check: returns whether Hi3D is connected, the per-job credit cap,
+ * and this user's own StarSight quota balance. NEVER returns Hi3D's provider account balance.
+ */
 export async function GET(req: Request) {
-  return guarded(req, async () => NextResponse.json({ ...(await connection()), maxCredits: MAX_CREDITS }, { headers: noStore }));
+  return guardedUser(req, async (user) => {
+    const [status, userCredits] = await Promise.all([plannerConnectionStatus(), getCreditSummary(user.id)]);
+    return NextResponse.json({ ...status, userCredits }, { headers: noStore });
+  });
 }

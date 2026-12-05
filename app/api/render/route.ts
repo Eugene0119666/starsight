@@ -1,13 +1,11 @@
 import { NextResponse } from "next/server";
+import { noStoreHeaders, requireApiUser } from "@/lib/auth/guards";
 
 /**
- * AI concept / render endpoint — placeholder for M2.
- *
- * Planned contract:
- *   POST { couple, style, venueType, guests, notes, palette, layout, referenceImage? }
- *   → 200 { concept: { headline, mood, elements[] }, images?: string[] }
- *   → 501 { status: "not_configured" }  (frontend keeps using the template concept and 3D preview)
+ * AI concept / render endpoint — placeholder for M2, gated behind authenticated workspace session.
  */
-export async function POST() {
-  return NextResponse.json({ status: "not_configured" }, { status: 501 });
+export async function POST(req: Request) {
+  const auth = await requireApiUser(req);
+  if (!auth.ok) return auth.response;
+  return NextResponse.json({ status: "not_configured" }, { status: 501, headers: noStoreHeaders });
 }

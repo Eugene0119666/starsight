@@ -61,7 +61,17 @@ export interface RpcReply {
 export class Hi3dError extends Error {
   constructor(
     message: string,
-    readonly code: "not_connected" | "auth" | "tool" | "network" | "over_cap" | "bad_reply" = "tool",
+    readonly code:
+      | "not_connected"
+      | "auth"
+      | "tool"
+      | "network"
+      | "over_cap"
+      | "bad_reply"
+      | "ambiguous"
+      | "in_progress"
+      | "forbidden"
+      | "not_found" = "tool",
   ) {
     super(message);
   }
@@ -132,14 +142,34 @@ export function readQuote(x: unknown): { quoteId: string; credits: number } {
 
 export type TaskState = "running" | "done" | "failed";
 
-/** A task's state from a get_task reply. */
-export function readTask(x: unknown): { state: TaskState; progress: number | null; nextPollSec: number; message: string | null } {
+/** A task's state from a get_task reply, including whether the provider explicitly confirmed a refund/uncharged failure. */
+export function readTask(x: unknown): {
+  state: TaskState;
+  progress: number | null;
+  nextPollSec: number;
+  message: string | null;
+  refunded: boolean;
+} {
   const raw = String(findField(x, ["status", "state", "task_status"]) ?? "").toLowerCase();
   const state: TaskState = /succe|complete|finish|done|success/.test(raw) ? "done" : /fail|error|cancel|reject|expire/.test(raw) ? "failed" : "running";
   const p = num(findField(x, ["progress", "percent"]));
   const next = num(findField(x, ["next_poll_after", "next_poll_after_seconds", "retry_after"]));
   const msg = findField(x, ["error", "message", "reason"]);
-  return { state, progress: p === null ? null : p <= 1 && p > 0 ? Math.round(p * 100) : Math.round(p), nextPollSec: Math.min(60, Math.max(3, next ?? 10)), message: typeof msg === "string" ? msg : null };
+  const refundFlag = findField(x, ["refunded", "credits_refunded", "points_refunded"]);
+  const billing = String(findField(x, ["billing_status", "charge_status"]) ?? "").toLowerCase();
+  const charged = findField(x, ["charged"]);
+  const refunded =
+    refundFlag === true ||
+    (typeof refundFlag === "number" && refundFlag > 0) ||
+    charged === false ||
+    /refund|uncharged|void/.test(billing);
+  return {
+    state,
+    progress: p === null ? null : p <= 1 && p > 0 ? Math.round(p * 100) : Math.round(p),
+    nextPollSec: Math.min(60, Math.max(3, next ?? 10)),
+    message: typeof msg === "string" ? msg : null,
+    refunded,
+  };
 }
 
 /** Credits left on the account, from a get_balance reply (Hi3D calls them available_points). */

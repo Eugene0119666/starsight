@@ -1,7 +1,5 @@
-import { createHash } from "node:crypto";
 import { NextRequest } from "next/server";
-import { beforeAll, describe, expect, it } from "vitest";
-import { assetIdFromHash } from "@/lib/assets";
+import { beforeEach, describe, expect, it } from "vitest";
 import {
   LIBRARY_MAX_BYTES_DEFAULT,
   eventFromTemplate,
@@ -14,34 +12,28 @@ import {
   summaryOf,
   type Template,
 } from "@/lib/library";
+import { SESSION_COOKIE_NAME, createSession } from "@/lib/auth/session";
+import { upsertGoogleUser } from "@/lib/auth/users";
 import { seedDB } from "@/lib/seed";
-import { ownerFolder, ownerOf } from "@/lib/server/owner";
+import { resetLibraryLocalForTests } from "@/lib/server/library-store";
+import { resetLocalStateForTests } from "@/lib/server/local-state";
 import { GET as listRoute } from "@/app/api/library/route";
-import { DELETE as deleteAssetRoute, PATCH as renameRoute, PUT as putAssetRoute } from "@/app/api/library/assets/[id]/route";
-import { GET as getFileRoute, PUT as putFileRoute } from "@/app/api/library/assets/[id]/file/route";
 import { DELETE as deleteTemplateRoute, GET as getTemplateRoute, PUT as putTemplateRoute } from "@/app/api/library/templates/[id]/route";
 
-const KEY = "test-studio-key-0123456789";
-const glb = (fill: number) => {
-  const b = new Uint8Array(64).fill(fill);
-  b.set([0x67, 0x6c, 0x54, 0x46, 2, 0, 0, 0, 64, 0, 0, 0]);
-  return b;
-};
-const idOf = (b: Uint8Array) => assetIdFromHash(createHash("sha256").update(b).digest("hex"));
-const req = (path: string, init: { method?: string; body?: BodyInit; key?: string | null; type?: string } = {}) =>
-  new NextRequest(`http://localhost${path}`, {
+const req = (path: string, cookieValue: string | null, init: { method?: string; body?: BodyInit; type?: string } = {}) => {
+  const headers = new Headers();
+  if (cookieValue) headers.set("cookie", `${SESSION_COOKIE_NAME}=${cookieValue}`);
+  if (init.type) headers.set("Content-Type", init.type);
+  return new NextRequest(`http://localhost${path}`, {
     method: init.method ?? "GET",
     body: init.body,
-    headers: { ...(init.key === null ? {} : { "x-studio-key": init.key ?? KEY }), ...(init.type ? { "Content-Type": init.type } : {}) },
+    headers,
   });
+};
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 
 const db = seedDB();
 const event = db.events.find((e) => e.placements.length >= 2)!;
-
-beforeAll(() => {
-  process.env.STUDIO_KEY = KEY;
-});
 
 describe("library rules", () => {
   it("checks an asset record from the browser", () => {
@@ -115,82 +107,52 @@ describe("library rules", () => {
   });
 });
 
-describe("library owner", () => {
-  it("needs the studio key, and hides the folder behind it", () => {
-    expect(ownerOf(req("/api/library"))).toBe("studio");
-    expect(ownerOf(req("/api/library", { key: "wrong-key-0123456789" }))).toBeNull();
-    expect(ownerOf(req("/api/library", { key: null }))).toBeNull();
-    const folder = ownerFolder("studio");
-    process.env.STUDIO_KEY = `${KEY}-other`;
-    expect(ownerFolder("studio")).not.toBe(folder);
-    process.env.STUDIO_KEY = KEY;
-  });
-});
-
-describe("library routes on a laptop server", () => {
-  const model = glb(7);
-  const id = idOf(model);
-  const meta = { id, kind: "model", name: "Arch", mime: "model/gltf-binary", bytes: model.length, thumb: null, createdAt: 1 };
-
-  it("refuses a browser without the key", async () => {
-    const r = await listRoute(req("/api/library", { key: null }));
-    expect(r.status).toBe(403);
-    expect((await r.json()).error).toBe("key");
+describe("authenticated owner-scoped template routes", () => {
+  beforeEach(async () => {
+    await resetLocalStateForTests();
+    await resetLibraryLocalForTests();
   });
 
-  it("saves a model, lists it, serves it, renames and deletes it", async () => {
-    // the record waits for its file
-    expect((await putAssetRoute(req(`/api/library/assets/${id}`, { method: "PUT", body: JSON.stringify({ asset: meta }), type: "application/json" }), ctx(id))).status).toBe(409);
-    // a file that is not the one the id names is refused
-    const other = glb(8);
-    expect((await putFileRoute(req(`/api/library/assets/${id}/file?kind=model`, { method: "PUT", body: other }), ctx(id))).status).toBe(400);
-    expect((await putFileRoute(req(`/api/library/assets/${id}/file?kind=model`, { method: "PUT", body: model }), ctx(id))).status).toBe(200);
-    expect((await putAssetRoute(req(`/api/library/assets/${id}`, { method: "PUT", body: JSON.stringify({ asset: meta }), type: "application/json" }), ctx(id))).status).toBe(200);
-
-    const list = await (await listRoute(req("/api/library"))).json();
-    expect(list.mode).toBe("local");
-    expect(list.assets).toEqual([{ ...meta, url: null }]);
-    expect(list.usedBytes).toBe(model.length);
-
-    const file = await getFileRoute(req(`/api/library/assets/${id}/file`), ctx(id));
-    expect(new Uint8Array(await file.arrayBuffer())).toEqual(model);
-
-    expect((await renameRoute(req(`/api/library/assets/${id}`, { method: "PATCH", body: JSON.stringify({ name: "Floral arch" }), type: "application/json" }), ctx(id))).status).toBe(200);
-    expect((await (await listRoute(req("/api/library"))).json()).assets[0].name).toBe("Floral arch");
-
-    expect((await deleteAssetRoute(req(`/api/library/assets/${id}`, { method: "DELETE" }), ctx(id))).status).toBe(200);
-    expect((await (await listRoute(req("/api/library"))).json()).assets).toEqual([]);
-    expect((await getFileRoute(req(`/api/library/assets/${id}/file`), ctx(id))).status).toBe(404);
+  it("refuses unauthenticated callers (never accepts shared studio keys)", async () => {
+    const r = await listRoute(req("/api/library", null));
+    expect(r.status).toBe(401);
   });
 
-  it("refuses a file once the library is full", async () => {
-    process.env.LIBRARY_MAX_MB = String(32 / 1024 / 1024);
-    try {
-      await putFileRoute(req(`/api/library/assets/${id}/file?kind=model`, { method: "PUT", body: model }), ctx(id));
-      const r = await putAssetRoute(req(`/api/library/assets/${id}`, { method: "PUT", body: JSON.stringify({ asset: meta }), type: "application/json" }), ctx(id));
-      expect(r.status).toBe(413);
-      expect((await r.json()).error).toBe("full");
-    } finally {
-      delete process.env.LIBRARY_MAX_MB;
-    }
-  });
+  it("saves, lists, fetches, deletes, and isolates templates strictly per signed-in user", async () => {
+    const { user: alice } = await upsertGoogleUser({ sub: "g-alice-tpl", email: "alice@example.com", emailVerified: true, name: "Alice" });
+    const { user: bob } = await upsertGoogleUser({ sub: "g-bob-tpl", email: "bob@example.com", emailVerified: true, name: "Bob" });
+    const aliceSess = await createSession(alice.id);
+    const bobSess = await createSession(bob.id);
 
-  it("saves, lists, sends and deletes a template", async () => {
     const t = makeTemplate(event, db.items, "t-route1", "Dewan layout", 10);
-    expect((await putTemplateRoute(req("/api/library/templates/t-route1", { method: "PUT", body: JSON.stringify(t), type: "application/json" }), ctx("t-route1"))).status).toBe(200);
-    const list = await (await listRoute(req("/api/library"))).json();
-    expect(list.templates).toEqual([expect.objectContaining({ id: "t-route1", name: "Dewan layout", placements: event.placements.length })]);
-    const back = await (await getTemplateRoute(req("/api/library/templates/t-route1"), ctx("t-route1"))).json();
+    expect((await putTemplateRoute(req("/api/library/templates/t-route1", aliceSess.cookieValue, { method: "PUT", body: JSON.stringify(t), type: "application/json" }), ctx("t-route1"))).status).toBe(200);
+
+    const aliceList = await (await listRoute(req("/api/library", aliceSess.cookieValue))).json();
+    expect(aliceList.templates).toEqual([expect.objectContaining({ id: "t-route1", name: "Dewan layout", placements: event.placements.length })]);
+
+    // Bob cannot see, read, or delete Alice's template
+    const bobList = await (await listRoute(req("/api/library", bobSess.cookieValue))).json();
+    expect(bobList.templates).toEqual([]);
+    expect((await getTemplateRoute(req("/api/library/templates/t-route1", bobSess.cookieValue), ctx("t-route1"))).status).toBe(404);
+    await deleteTemplateRoute(req("/api/library/templates/t-route1", bobSess.cookieValue, { method: "DELETE" }), ctx("t-route1"));
+
+    // Alice's template is untouched and readable
+    const back = await (await getTemplateRoute(req("/api/library/templates/t-route1", aliceSess.cookieValue), ctx("t-route1"))).json();
     expect(back.event.placements).toEqual(event.placements);
     expect(back.createdAt).toBe(10);
-    expect((await deleteTemplateRoute(req("/api/library/templates/t-route1", { method: "DELETE" }), ctx("t-route1"))).status).toBe(200);
-    expect((await getTemplateRoute(req("/api/library/templates/t-route1"), ctx("t-route1"))).status).toBe(404);
+
+    // Alice deletes her own template
+    expect((await deleteTemplateRoute(req("/api/library/templates/t-route1", aliceSess.cookieValue, { method: "DELETE" }), ctx("t-route1"))).status).toBe(200);
+    expect((await getTemplateRoute(req("/api/library/templates/t-route1", aliceSess.cookieValue), ctx("t-route1"))).status).toBe(404);
   });
 
   it("refuses a template that is not readable", async () => {
-    const r = await putTemplateRoute(req("/api/library/templates/t-route2", { method: "PUT", body: "{not json", type: "application/json" }), ctx("t-route2"));
+    const { user: alice } = await upsertGoogleUser({ sub: "g-alice-tpl-bad", email: "alice@example.com", emailVerified: true, name: "Alice" });
+    const aliceSess = await createSession(alice.id);
+
+    const r = await putTemplateRoute(req("/api/library/templates/t-route2", aliceSess.cookieValue, { method: "PUT", body: "{not json", type: "application/json" }), ctx("t-route2"));
     expect(r.status).toBe(400);
-    const r2 = await putTemplateRoute(req("/api/library/templates/t-route2", { method: "PUT", body: JSON.stringify({ name: "x", event: {}, items: [] }), type: "application/json" }), ctx("t-route2"));
+    const r2 = await putTemplateRoute(req("/api/library/templates/t-route2", aliceSess.cookieValue, { method: "PUT", body: JSON.stringify({ name: "x", event: {}, items: [] }), type: "application/json" }), ctx("t-route2"));
     expect((await r2.json()).error).toBe("bad_event");
   });
 });

@@ -2,11 +2,10 @@
 
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
-import { useEffect, useState } from "react";
-import { CalendarDays, CheckCircle2, MapPin, MessageSquare, Users } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+import { CalendarDays, CheckCircle2, MapPin, MessageSquare, RefreshCw, Users } from "lucide-react";
 import { Swatches, fmtDate } from "@/components/EventCards";
 import { ItemThumb, sizeText } from "@/components/ItemThumb";
-import { addFeedback, findBySlug, useDB, useHydrated } from "@/lib/store";
 import { BRAND, STUDIO, styleOf } from "@/lib/styles";
 import { rm, totals } from "@/lib/budget";
 import { fmtSen, itemLines, itemQuote } from "@/lib/quote";
@@ -19,13 +18,13 @@ const VenueScene = dynamic(() => import("@/components/VenueScene"), { ssr: false
 const ItemScene = dynamic(() => import("@/components/ItemScene"), { ssr: false });
 
 /**
- * The client's page. Reads the copy the planner published to the app server, so it opens on the client's own phone.
- * Falls back to this browser's saved data when the server has no copy (e.g. after a server restart, same browser only).
+ * The guest proposal page (`/e/[slug]`).
+ * Read-only preview of explicitly published proposal data and published models only (never reads
+ * private planner drafts or browser storage), with accept/changes responses scoped to the exact
+ * published proposal revision.
  */
 export default function ProposalPage() {
   const { slug } = useParams<{ slug: string }>();
-  const db = useDB();
-  const hydrated = useHydrated();
   const [snap, setSnap] = useState<ShareSnapshot | null | "loading">("loading");
   const [view, setView] = useState<number | "3d" | "items">(0);
   const [themeIdx, setThemeIdx] = useState(0);
@@ -34,31 +33,37 @@ export default function ProposalPage() {
   const [sent, setSent] = useState<null | "approve" | "changes">(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [staleRevision, setStaleRevision] = useState(false);
 
-  useEffect(() => {
-    let live = true;
-    // models from the planner's asset library are served from the app server, next to the proposal
-    fetchShare(slug).then(
-      (s) =>
-        live &&
-        setSnap(
-          s && {
-            ...s,
-            event: { ...s.event, space: { ...s.event.space, venueModel: s.event.space.venueModel ? sharedModelPath(slug, s.event.space.venueModel) : null } },
-            items: s.items.map((i) => (i.modelUrl ? { ...i, modelUrl: sharedModelPath(slug, i.modelUrl) } : i)),
+  const loadSnapshot = useCallback(async () => {
+    setSnap("loading");
+    setStaleRevision(false);
+    setErr(null);
+    const s = await fetchShare(slug);
+    setSnap(
+      s && {
+        ...s,
+        event: {
+          ...s.event,
+          space: {
+            ...s.event.space,
+            venueModel: s.event.space.venueModel ? sharedModelPath(slug, s.event.space.venueModel) : null,
           },
-        ),
+        },
+        items: s.items.map((i) => (i.modelUrl ? { ...i, modelUrl: sharedModelPath(slug, i.modelUrl) } : i)),
+      },
     );
-    return () => {
-      live = false;
-    };
   }, [slug]);
 
-  if (!hydrated || snap === "loading") return <main className="p-10 text-center text-sm text-muted">Loading…</main>;
+  useEffect(() => {
+    void loadSnapshot();
+  }, [loadSnapshot]);
 
-  const local = findBySlug(db, slug);
-  const ev = snap?.event ?? local;
-  const items = snap?.items ?? db.items;
+  if (snap === "loading") return <main className="p-10 text-center text-sm text-muted">Loading…</main>;
+
+  const ev = snap?.event ?? null;
+  const items = snap?.items ?? [];
+  const revision = snap?.revision ?? 1;
 
   if (!ev)
     return (
@@ -77,7 +82,6 @@ export default function ProposalPage() {
   const byId = new Map(items.map((i) => [i.id, i]));
   const shots = ev.shots;
   const hasItems = ev.placements.some((p) => byId.has(p.itemId));
-  // with no captured views, open on the vendors' items in the space (to scale) when there are any
   const current = view === "3d" || view === "items" ? view : shots.length === 0 ? (hasItems ? "items" : "3d") : view;
 
   const same = (a: Theme["palette"], b: Theme["palette"]) => a.every((c, i) => c.toLowerCase() === b[i]?.toLowerCase());
@@ -87,16 +91,17 @@ export default function ProposalPage() {
   const send = async (decision: "approve" | "changes") => {
     if (decision === "changes" && !note.trim()) return setErr("Tell your planner what you’d like to change.");
     setErr(null);
+    setStaleRevision(false);
     setBusy(true);
     const withTheme = themeIdx > 0 ? `${note.trim()}${note.trim() ? "\n" : ""}Colour theme: ${theme.name}` : note.trim();
     const f = { name: name.trim().slice(0, 80), decision, note: withTheme.slice(0, 1000) };
-    const r = await sendFeedback(slug, f);
+    const r = await sendFeedback(slug, f, revision);
     setBusy(false);
     if (r === "ok") return setSent(decision);
-    if (local) {
-      // server copy missing or unreachable: keep the response in this browser (demo on one device)
-      addFeedback(local.id, f);
-      return setSent(decision);
+    if (r === "stale_revision") {
+      setStaleRevision(true);
+      setErr("Your planner updated this proposal while you were viewing it. Reload to review the latest revision before responding.");
+      return;
     }
     setErr(r === "not_found" ? "This page has been closed by your planner." : "Could not send. Check your connection and try again.");
   };
@@ -109,7 +114,7 @@ export default function ProposalPage() {
           <span className="text-sage">.</span>
           <span className="ml-2 font-normal text-muted">{STUDIO}</span>
         </span>
-        <span className="pill">Event preview</span>
+        <span className="pill">Event preview · Rev {revision}</span>
       </header>
 
       <section className="mt-8">
@@ -282,7 +287,11 @@ export default function ProposalPage() {
         {sent ? (
           <div className="py-4 text-center">
             <CheckCircle2 className="mx-auto h-8 w-8 text-forest" />
-            <div className="mt-2 font-semibold">{sent === "approve" ? "Thank you. Your planner has been told you approve." : "Thanks. Your planner will look at your changes."}</div>
+            <div className="mt-2 font-semibold">
+              {sent === "approve"
+                ? `Thank you. Your planner has been told you approve revision ${revision}.`
+                : `Thanks. Your planner will review your changes for revision ${revision}.`}
+            </div>
             <button className="btn-ghost mt-4" onClick={() => setSent(null)}>
               Send another response
             </button>
@@ -292,6 +301,7 @@ export default function ProposalPage() {
             <h2 className="flex items-center gap-2 text-lg font-bold">
               <MessageSquare className="h-5 w-5 text-forest" /> What do you think?
             </h2>
+            <p className="mt-1 text-xs text-muted">Your response applies specifically to published revision {revision} of this proposal.</p>
             <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_2fr]">
               <div>
                 <label className="label" htmlFor="nm">
@@ -315,12 +325,21 @@ export default function ProposalPage() {
               </div>
             </div>
             {themeIdx > 0 && <p className="mt-2 text-xs text-muted">Your planner will see that you chose the “{theme.name}” colour theme.</p>}
-            {err && <p className="mt-2 text-sm text-red-400">{err}</p>}
+            {err && (
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <p className="text-sm text-red-400">{err}</p>
+                {staleRevision && (
+                  <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={() => void loadSnapshot()}>
+                    <RefreshCw className="h-3.5 w-3.5" /> Reload latest proposal
+                  </button>
+                )}
+              </div>
+            )}
             <div className="mt-4 flex flex-wrap justify-end gap-2">
-              <button className="btn-ghost" disabled={busy} onClick={() => send("changes")}>
+              <button className="btn-ghost" disabled={busy || staleRevision} onClick={() => send("changes")}>
                 Request changes
               </button>
-              <button className="btn-primary" disabled={busy} onClick={() => send("approve")}>
+              <button className="btn-primary" disabled={busy || staleRevision} onClick={() => send("approve")}>
                 <CheckCircle2 className="h-4 w-4" /> Approve
               </button>
             </div>

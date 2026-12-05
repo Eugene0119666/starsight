@@ -1,7 +1,18 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { VISION_LIMITS, checkPlan, readVisionRequest, visionCost, visionUserContent, type ScenePlan } from "@/lib/vision-scene";
+
+// The routes need a signed-in planner; this stands in for the session check (tests/auth-roles covers the real one).
+const auth = vi.hoisted(() => ({ signedIn: true }));
+vi.mock("@/lib/auth/guards", () => ({
+  noStoreHeaders: { "Cache-Control": "no-store" },
+  requireApiAdmin: async () => ({ ok: false, response: Response.json({ error: "forbidden" }, { status: 403 }) }),
+  requireApiUser: async () =>
+    auth.signedIn
+      ? { ok: true, user: { id: "u_test", role: "planner" }, sessionId: "s_test" }
+      : { ok: false, response: Response.json({ error: "unauthenticated", message: "Sign in first." }, { status: 401 }) },
+}));
 
 const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 const sizes = { widthCm: 840, depthCm: 1450, heightCm: 368 };

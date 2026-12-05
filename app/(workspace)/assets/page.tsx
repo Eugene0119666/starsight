@@ -2,11 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Box } from "lucide-react";
+import { Box, Coins, Shield } from "lucide-react";
 import { TopBar } from "@/components/TopBar";
 import { AssetThumb } from "@/components/AssetThumb";
 import { ItemThumb } from "@/components/ItemThumb";
-import { LibraryStatus } from "@/components/LibraryStatus";
+import { useAuth } from "@/components/AuthProvider";
 import { findModel, modelObjectUrl, useAssets } from "@/lib/asset-store";
 import { assetIdOf, modelRefOf, type Asset } from "@/lib/assets";
 import { useDB } from "@/lib/store";
@@ -16,6 +16,7 @@ import { SAMPLE_HALL, venueModelOf } from "@/lib/venue-model";
 type Category = "item" | "venue";
 
 export default function AssetsPage() {
+  const { user, credits } = useAuth();
   const library = useAssets();
   const { items, events } = useDB();
   const [category, setCategory] = useState<Category>("item");
@@ -36,7 +37,7 @@ export default function AssetsPage() {
     try {
       const id = assetIdOf(ref);
       const href = id ? await modelObjectUrl(id) : ref;
-      if (!href) throw new Error("This GLB is missing from the browser’s assets.");
+      if (!href) throw new Error("This GLB is missing from your assets.");
       const link = document.createElement("a");
       link.href = href;
       link.download = name + ".glb";
@@ -68,7 +69,27 @@ export default function AssetsPage() {
             </button>
           ))}
         </div>
-        <LibraryStatus />
+        <section className="card mt-5 flex flex-wrap items-center justify-between gap-4 p-5">
+          <div>
+            <div className="flex items-center gap-2 text-sm font-semibold">
+              <Coins className="h-4 w-4 text-forest" /> Your 3D generation quota
+            </div>
+            <p className="mt-1 text-xs text-muted">
+              Available: <strong className="text-ink">{credits.available}</strong> · Reserved: <strong className="text-ink">{credits.reserved}</strong> · Used:{" "}
+              <strong className="text-ink">{credits.used}</strong> (of {credits.allowance} allocated). Assets are private to your account and synced across devices.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Link href="/credits" className="btn-ghost px-3 py-2 text-xs">
+              View balance & history
+            </Link>
+            {user.role === "admin" && (
+              <Link href="/admin/hi3d" className="btn-ghost px-3 py-2 text-xs">
+                <Shield className="h-3.5 w-3.5 text-forest" /> Admin Hi3D settings
+              </Link>
+            )}
+          </div>
+        </section>
         {(library.error || error) && <p role="alert" className="mt-3 text-sm text-red-400">{error || library.error}</p>}
         <div className="card mt-5 overflow-x-auto">
           <table className="w-full text-left">

@@ -49,6 +49,8 @@ export interface Feedback {
   name: string;
   decision: "approve" | "changes";
   note: string;
+  /** Published proposal revision this response applies to. */
+  revision?: number;
 }
 
 /** Physical space the items must fit in. Sizes in cm. For a round table, width is the diameter and height is the allowed height above the table. */

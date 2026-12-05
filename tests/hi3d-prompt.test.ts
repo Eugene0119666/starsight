@@ -1,8 +1,19 @@
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { MAX_PROMPT } from "@/lib/hi3d/core";
 import { cleanPrompt, hi3dPromptSystem, itemFacts, promptUserContent, readPromptRequest } from "@/lib/hi3d/prompt";
+
+// The routes need a signed-in planner; this stands in for the session check (tests/auth-roles covers the real one).
+const auth = vi.hoisted(() => ({ signedIn: true }));
+vi.mock("@/lib/auth/guards", () => ({
+  noStoreHeaders: { "Cache-Control": "no-store" },
+  requireApiAdmin: async () => ({ ok: false, response: Response.json({ error: "forbidden" }, { status: 403 }) }),
+  requireApiUser: async () =>
+    auth.signedIn
+      ? { ok: true, user: { id: "u_test", role: "planner" }, sessionId: "s_test" }
+      : { ok: false, response: Response.json({ error: "unauthenticated", message: "Sign in first." }, { status: 401 }) },
+}));
 
 const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC";
 const ref = { image: PIXEL, mime: "image/png" };
@@ -62,7 +73,6 @@ describe("POST /api/hi3d/prompt", () => {
   let server: Server;
   let seen: { headers: IncomingHttpHeaders; body: Record<string, unknown> } | null = null;
   let answer: { status: number; json: unknown } = { status: 200, json: {} };
-  const ADMIN = "a-test-admin-key-0123";
 
   beforeAll(async () => {
     server = createServer((req, res) => {
@@ -76,21 +86,19 @@ describe("POST /api/hi3d/prompt", () => {
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
     process.env.ANTHROPIC_BASE_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    process.env.HI3D_ADMIN_KEY = ADMIN;
   });
   afterAll(() => {
     server.close();
     delete process.env.ANTHROPIC_BASE_URL;
     delete process.env.ANTHROPIC_API_KEY;
-    delete process.env.HI3D_ADMIN_KEY;
   });
 
-  const call = async (key = ADMIN) => {
+  const call = async () => {
     const { POST } = await import("@/app/api/hi3d/prompt/route");
     return POST(
       new Request("http://localhost:3000/api/hi3d/prompt", {
         method: "POST",
-        headers: { "content-type": "application/json", origin: "http://localhost:3000", host: "localhost:3000", "x-hi3d-key": key },
+        headers: { "content-type": "application/json", origin: "http://localhost:3000", host: "localhost:3000" },
         body: JSON.stringify({ kind: "venue", references: [ref], name: "Village hall", facts: "" }),
       }),
     );
@@ -106,9 +114,14 @@ describe("POST /api/hi3d/prompt", () => {
     usage: { input_tokens: 1800, output_tokens: 300 },
   });
 
-  it("needs the admin key, like the other Hi3D routes", async () => {
+  it("needs a signed-in planner, like the other Hi3D routes", async () => {
     process.env.ANTHROPIC_API_KEY = "test-key";
-    expect((await call("wrong-key-wrong-key-00")).status).toBe(403);
+    auth.signedIn = false;
+    try {
+      expect((await call()).status).toBe(401);
+    } finally {
+      auth.signedIn = true;
+    }
   });
 
   it("says Claude is off when the server has no API key, so the browser can send the template instead", async () => {
