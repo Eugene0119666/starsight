@@ -35,8 +35,68 @@ interface KitBase {
   about: string;
 }
 
+/**
+ * Which of the hall's pieces are drawn, and the colours the pieces do not take from `colours`. The village hall has
+ * every piece; a hall that Claude vision reads from a photo (lib/vision-pieces) turns on only what the photo shows.
+ */
+export interface HallPieces {
+  /** Badminton court lines on the floor. */
+  courtLines: boolean;
+  /** A stage set into the end wall with a timber frame and curtains. Without it the end wall is plain. */
+  stage: boolean;
+  /** A door with exit signs either side of the stage. */
+  stageDoors: boolean;
+  /** Speakers high on the end wall. */
+  speakers: boolean;
+  /** Which long walls have windows, one per bay. */
+  windows: "left" | "right" | "both" | "none";
+  /** Strip lights on the roof slopes. */
+  stripLights: boolean;
+  /** A bar of lamps hung in front of the stage. */
+  stageLights: boolean;
+  noticeBoard: boolean;
+  /** A doorway in the right wall. */
+  sideDoor: boolean;
+  /** A heater on the left wall. */
+  heater: boolean;
+  /** Stage curtain colour. */
+  curtain: string;
+  /** Window curtain colour (patterned). */
+  windowCurtain: string;
+  /** Timber panelling in the end gable, above the walls. */
+  gable: string;
+}
+
+export const HALL_PIECES: HallPieces = {
+  courtLines: true,
+  stage: true,
+  stageDoors: true,
+  speakers: true,
+  windows: "left",
+  stripLights: true,
+  stageLights: true,
+  noticeBoard: true,
+  sideDoor: true,
+  heater: true,
+  curtain: "#6e1016",
+  windowCurtain: "#6a4523",
+  gable: "#b9773a",
+};
+
+/** Which parts of the garden are drawn. The flower beds round the lawn are always there. */
+export interface GardenPieces {
+  /** The stone path out towards the front. */
+  path: boolean;
+  shrubs: boolean;
+  trees: boolean;
+}
+
+export const GARDEN_PIECES: GardenPieces = { path: true, shrubs: true, trees: true };
+
 export interface HallKit extends KitBase {
   type: "hall";
+  /** Missing = every piece, as in the village hall (HALL_PIECES). */
+  pieces?: HallPieces;
   elements: Record<KitElementId, KitElement>;
   /** Roof rise from the top of the walls to the ridge, as a share of the room's width. */
   roofRise: number;
@@ -48,6 +108,8 @@ export interface HallKit extends KitBase {
 
 export interface GardenKit extends KitBase {
   type: "garden";
+  /** Missing = path, shrubs and trees (GARDEN_PIECES). */
+  pieces?: GardenPieces;
   /** Depth of the flower bed around the lawn, cm. */
   bedCm: number;
   /** Where the stone path leaves the lawn, degrees around the oval: 0 = right, −90 = front (towards the guests). */
@@ -108,9 +170,193 @@ export const FLOWER_GARDEN: GardenKit = {
 
 export const KITS: Record<KitId, VenueKit> = { "village-hall": VILLAGE_HALL, "flower-garden": FLOWER_GARDEN };
 
-/** The kit a space uses, or null. Only rooms have one, and a venue model (lib/venue-model) takes its place. */
-export function kitOf(space: Pick<Space, "kind" | "kit" | "venueModel">): VenueKit | null {
-  return space.kind === "room" && space.kit && !space.venueModel ? (KITS[space.kit] ?? null) : null;
+/**
+ * The kit a space uses, or null. Only rooms have one, and a venue model (lib/venue-model) takes its place. A venue
+ * that Claude vision read from a photo (space.pieces) wins over the built-in looks.
+ */
+export function kitOf(space: Pick<Space, "kind" | "kit" | "venueModel" | "pieces">): VenueKit | null {
+  if (space.kind !== "room" || space.venueModel) return null;
+  if (space.pieces) return piecesKit(space.pieces);
+  return space.kit ? (KITS[space.kit] ?? null) : null;
+}
+
+export const hallPieces = (kit: HallKit): HallPieces => kit.pieces ?? HALL_PIECES;
+export const gardenPieces = (kit: GardenKit): GardenPieces => kit.pieces ?? GARDEN_PIECES;
+
+/* ───────── a venue read from a photo ───────── */
+
+/**
+ * A venue Claude vision read from a photo (lib/vision-pieces): which kit it uses, and the settings the kit's code
+ * draws it with. Stored on the space, so it reaches the client page too; piecesKit checks every value again when it
+ * is drawn, since a stored copy can be anything.
+ */
+export interface VenuePieces {
+  kind: "hall" | "garden";
+  /** Short name of the venue, e.g. "Community hall". */
+  name: string;
+  /** How Claude estimated the sizes, shown to the planner. */
+  sizeNote: string;
+  widthCm: number;
+  depthCm: number;
+  heightCm: number;
+  hall: {
+    roofRise: number;
+    bayCm: number;
+    window: { widthCm: number; heightCm: number; sillCm: number };
+    pieces: HallPieces;
+    colours: HallKit["colours"];
+  } | null;
+  garden: {
+    bedCm: number;
+    pathDeg: number;
+    flowers: string[];
+    pieces: GardenPieces;
+    colours: GardenKit["colours"];
+  } | null;
+}
+
+/** Limits on a venue read from a photo. Sizes are in cm, roofRise a share of the width. */
+export const PIECES_LIMITS = {
+  widthCm: [300, 6000],
+  depthCm: [300, 6000],
+  heightCm: [220, 2000],
+  roofRise: [0.05, 0.7],
+  bayCm: [200, 800],
+  windowWidthCm: [50, 300],
+  windowHeightCm: [60, 320],
+  sillCm: [0, 200],
+  bedCm: [60, 400],
+  flowers: 9,
+  name: 60,
+  sizeNote: 300,
+} as const;
+
+const HEX_COLOUR = /^#[0-9a-fA-F]{6}$/;
+const num = (v: unknown, [lo, hi]: readonly [number, number], dflt: number) => (typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : dflt);
+const hex = (v: unknown, dflt: string) => (typeof v === "string" && HEX_COLOUR.test(v) ? v : dflt);
+const bool = (v: unknown, dflt: boolean) => (typeof v === "boolean" ? v : dflt);
+const text = (v: unknown, max: number, dflt: string) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : dflt);
+const obj = (v: unknown) => (v && typeof v === "object" ? (v as Record<string, unknown>) : {});
+function colours<T extends Record<string, string | string[]>>(v: unknown, dflt: T): T {
+  const o = obj(v);
+  const out = { ...dflt } as Record<string, string | string[]>;
+  for (const [k, d] of Object.entries(dflt)) {
+    if (Array.isArray(d)) {
+      const list = Array.isArray(o[k]) ? (o[k] as unknown[]).filter((c): c is string => typeof c === "string" && HEX_COLOUR.test(c)).slice(0, 6) : [];
+      out[k] = list.length ? list : d;
+    } else out[k] = hex(o[k], d);
+  }
+  return out as T;
+}
+
+/**
+ * Clean a venue read from a photo: every number clamped to PIECES_LIMITS, every colour #RRGGBB (else the built-in
+ * kit's), every switch a boolean. Returns null for something that is not a hall or a garden.
+ */
+export function cleanPieces(raw: unknown): VenuePieces | null {
+  const r = obj(raw);
+  const kind = r.kind === "hall" || r.kind === "garden" ? r.kind : null;
+  if (!kind) return null;
+  const L = PIECES_LIMITS;
+  const base = kind === "hall" ? VILLAGE_HALL : FLOWER_GARDEN;
+  const out: VenuePieces = {
+    kind,
+    name: text(r.name, L.name, kind === "hall" ? "Hall" : "Garden"),
+    sizeNote: text(r.sizeNote, L.sizeNote, "Sizes are Claude's estimate from the photo. Measure the venue before you rely on them."),
+    widthCm: Math.round(num(r.widthCm, L.widthCm, base.space.widthCm)),
+    depthCm: Math.round(num(r.depthCm, L.depthCm, base.space.depthCm)),
+    heightCm: Math.round(num(r.heightCm, L.heightCm, base.space.heightCm)),
+    hall: null,
+    garden: null,
+  };
+  if (kind === "hall") {
+    const h = obj(r.hall);
+    const w = obj(h.window);
+    const p = obj(h.pieces);
+    const d = HALL_PIECES;
+    out.hall = {
+      roofRise: Math.round(num(h.roofRise, L.roofRise, VILLAGE_HALL.roofRise) * 100) / 100,
+      bayCm: Math.round(num(h.bayCm, L.bayCm, VILLAGE_HALL.bayCm)),
+      window: {
+        widthCm: Math.round(num(w.widthCm, L.windowWidthCm, VILLAGE_HALL.window.widthCm)),
+        heightCm: Math.round(num(w.heightCm, L.windowHeightCm, VILLAGE_HALL.window.heightCm)),
+        sillCm: Math.round(num(w.sillCm, L.sillCm, VILLAGE_HALL.window.sillCm)),
+      },
+      pieces: {
+        courtLines: bool(p.courtLines, false),
+        stage: bool(p.stage, false),
+        stageDoors: bool(p.stageDoors, false),
+        speakers: bool(p.speakers, false),
+        windows: p.windows === "left" || p.windows === "right" || p.windows === "both" || p.windows === "none" ? p.windows : "none",
+        stripLights: bool(p.stripLights, false),
+        stageLights: bool(p.stageLights, false),
+        noticeBoard: bool(p.noticeBoard, false),
+        sideDoor: bool(p.sideDoor, false),
+        heater: bool(p.heater, false),
+        curtain: hex(p.curtain, d.curtain),
+        windowCurtain: hex(p.windowCurtain, d.windowCurtain),
+        gable: hex(p.gable, d.gable),
+      },
+      colours: colours(h.colours, VILLAGE_HALL.colours),
+    };
+  } else {
+    const g = obj(r.garden);
+    const p = obj(g.pieces);
+    const flowers = Array.isArray(g.flowers) ? g.flowers.filter((c): c is string => typeof c === "string" && HEX_COLOUR.test(c)).slice(0, L.flowers) : [];
+    out.garden = {
+      bedCm: Math.round(num(g.bedCm, L.bedCm, FLOWER_GARDEN.bedCm)),
+      pathDeg: Math.round(num(g.pathDeg, [-180, 180], FLOWER_GARDEN.pathDeg)),
+      flowers: flowers.length ? flowers : FLOWER_GARDEN.flowers,
+      pieces: { path: bool(p.path, false), shrubs: bool(p.shrubs, false), trees: bool(p.trees, false) },
+      colours: colours(g.colours, FLOWER_GARDEN.colours),
+    };
+  }
+  return out;
+}
+
+const piecesCache = new WeakMap<object, VenueKit | null>();
+
+/** The kit for a venue read from a photo, built from the village hall or flower garden with Claude's settings. */
+export function piecesKit(raw: VenuePieces): VenueKit | null {
+  if (!raw || typeof raw !== "object") return null;
+  if (piecesCache.has(raw)) return piecesCache.get(raw)!;
+  const p = cleanPieces(raw);
+  let kit: VenueKit | null = null;
+  const about = "Drawn in code from the pieces Claude vision saw in your photo, at the sizes above.";
+  if (p?.hall) {
+    kit = {
+      ...VILLAGE_HALL,
+      name: p.name,
+      space: { widthCm: p.widthCm, depthCm: p.depthCm, heightCm: p.heightCm },
+      sizeNote: p.sizeNote,
+      about,
+      roofRise: p.hall.roofRise,
+      bayCm: p.hall.bayCm,
+      window: p.hall.window,
+      pieces: p.hall.pieces,
+      colours: p.hall.colours,
+    };
+  } else if (p?.garden) {
+    kit = {
+      ...FLOWER_GARDEN,
+      name: p.name,
+      space: { widthCm: p.widthCm, depthCm: p.depthCm, heightCm: p.heightCm },
+      sizeNote: p.sizeNote,
+      about,
+      bedCm: p.garden.bedCm,
+      pathDeg: p.garden.pathDeg,
+      flowers: p.garden.flowers,
+      pieces: p.garden.pieces,
+      colours: p.garden.colours,
+    };
+  }
+  piecesCache.set(raw, kit);
+  return kit;
+}
+
+/** The space for a venue read from a photo: its sizes, and the pieces in place of a built-in look or a model. */
+export function piecesSpace(p: VenuePieces): Space {
+  return { kind: "room", widthCm: p.widthCm, depthCm: p.depthCm, heightCm: p.heightCm, kit: null, venueModel: null, pieces: p };
 }
 
 export function kitSpace(kit: VenueKit): Space {
@@ -161,10 +407,14 @@ export function kitParts(kit: HallKit, space: Pick<Space, "widthCm" | "depthCm" 
     parts.push({ key: `truss-${i}`, element: "truss", xCm: 0, yCm: H, zCm: round(-D / 2 + i * bay), rotationDeg: 0, widthCm: W, heightCm: rise, fit: "stretch", anchor: "centre" });
   }
   const win = kit.window;
-  if (H >= win.sillCm + win.heightCm + 10 && bay >= win.widthCm + 40) {
-    for (let i = 0; i < bays; i++) {
-      // on the left wall, facing into the room
-      parts.push({ key: `window-${i}`, element: "window", xCm: -W / 2, yCm: win.sillCm, zCm: round(-D / 2 + (i + 0.5) * bay), rotationDeg: 270, widthCm: win.widthCm, heightCm: win.heightCm, fit: "height", anchor: "back" });
+  const sides = hallPieces(kit).windows;
+  if (sides !== "none" && H >= win.sillCm + win.heightCm + 10 && bay >= win.widthCm + 40) {
+    for (const s of sides === "both" ? [-1, 1] : sides === "left" ? [-1] : [1]) {
+      for (let i = 0; i < bays; i++) {
+        // on the wall, facing into the room
+        const key = s < 0 ? `window-${i}` : `window-right-${i}`;
+        parts.push({ key, element: "window", xCm: (s * W) / 2, yCm: win.sillCm, zCm: round(-D / 2 + (i + 0.5) * bay), rotationDeg: s < 0 ? 270 : 90, widthCm: win.widthCm, heightCm: win.heightCm, fit: "height", anchor: "back" });
+      }
     }
   }
   return parts;
@@ -263,7 +513,7 @@ export function gardenLayout(kit: GardenKit, space: Pick<Space, "widthCm" | "dep
   const out = { x: Math.cos(a0) * 0.7, z: Math.sin(a0) - 0.4 };
   const n = Math.hypot(out.x, out.z);
   const dir = { x: out.x / n, z: out.z / n };
-  const pathLen = bed + 420;
+  const pathLen = gardenPieces(kit).path ? bed + 420 : 0;
   for (let d = 30; d < pathLen; d += 62 + rnd() * 10) {
     const side = (rnd() - 0.5) * 22;
     stones.push({
@@ -303,7 +553,7 @@ export function gardenLayout(kit: GardenKit, space: Pick<Space, "widthCm" | "dep
     }
   }
   // shrubs at the back of the bed: green, and some in flower like the azaleas in the photo
-  const shrubs = Math.round(perimeter / 120);
+  const shrubs = gardenPieces(kit).shrubs ? Math.round(perimeter / 120) : 0;
   for (let i = 0; i < shrubs; i++) {
     const a = ((i + rnd() * 0.6) / shrubs) * Math.PI * 2;
     if (!tallAllowed(a)) continue;
@@ -314,7 +564,7 @@ export function gardenLayout(kit: GardenKit, space: Pick<Space, "widthCm" | "dep
     plants.push({ kind: "shrub", xCm: round(p.x), zCm: round(p.z), wCm: round(w), hCm: round(w * (0.75 + rnd() * 0.5)), colour: flowering ? pick(kit.flowers.slice(0, 3)) : pick(kit.colours.leaf) });
   }
   // trees further out
-  const trees = Math.max(4, Math.round(perimeter / 420));
+  const trees = gardenPieces(kit).trees ? Math.max(4, Math.round(perimeter / 420)) : 0;
   for (let i = 0; i < trees; i++) {
     const a = ((i + 0.2 + rnd() * 0.6) / trees) * Math.PI * 2;
     if (!tallAllowed(a)) continue;

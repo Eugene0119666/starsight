@@ -277,7 +277,7 @@ export const upgradeToV5 = (db: DB): DB => addDemoEvent(db, gardenEvent());
 /** Add a demo event unless it is there already, placing only the items the vendors still have approved. */
 function addDemoEvent(db: DB, demo: WeddingEvent): DB {
   if (db.events.some((e) => e.id === demo.id)) return db;
-  const placeable = new Set(db.items.filter((i) => i.status === "approved").map((i) => i.id));
+  const placeable = new Set(db.items.filter((i) => i.modelUrl || i.status === "approved").map((i) => i.id));
   return { ...db, events: [...db.events, { ...demo, placements: demo.placements.filter((p) => placeable.has(p.itemId)) }] };
 }
 

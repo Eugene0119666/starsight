@@ -1,3 +1,4 @@
+import type { VenuePieces } from "./venue-kit";
 export type VenueType = "Ballroom" | "Garden" | "Dewan" | "Beach";
 export const VENUES: VenueType[] = ["Ballroom", "Garden", "Dewan", "Beach"];
 
@@ -12,6 +13,7 @@ export interface Layout {
   tableShape: TableShape;
   focal: Focal;
   aisle: boolean;
+  chairs?: boolean;
   florals: Florals;
   lighting: Lighting;
 }
@@ -69,6 +71,11 @@ export interface Space {
    * (lib/venue-model). Takes the place of the kit when set. Missing or null = no venue model.
    */
   venueModel?: string | null;
+  /**
+   * Venue look for a room: a hall or garden Claude vision read from a photo, drawn by the kit's code with Claude's
+   * settings (lib/venue-kit piecesKit). Wins over `kit`; a venue model wins over it. Missing or null = none.
+   */
+  pieces?: VenuePieces | null;
 }
 
 /** review = waiting for the vendor's check; needs-model = shape is wrong, regenerate with Hi3D and replace the GLB (part B). */

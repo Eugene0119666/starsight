@@ -321,6 +321,14 @@ export async function renameAsset(id: string, name: string): Promise<void> {
   if (a.synced) await remote((lib) => lib.rename(id, clean));
 }
 
+export async function setVenuePrice(id: string, priceSen: number): Promise<void> {
+  const asset = snap.uploads.find((model) => model.id === id && model.kind === "model");
+  if (!asset) throw new AssetError("The venue’s GLB is not in Assets.");
+  const next = { ...asset, venuePriceSen: priceSen };
+  await done((await store("meta", "readwrite")).put(next));
+  emit({ uploads: snap.uploads.map((model) => model.id === id ? next : model) });
+}
+
 /** Remove it from this browser only. */
 async function dropLocal(id: string): Promise<void> {
   const t = (await db()).transaction(["meta", "blobs"], "readwrite");
