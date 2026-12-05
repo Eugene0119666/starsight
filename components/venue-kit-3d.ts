@@ -17,6 +17,11 @@ export interface BuiltKit {
   trusses: THREE.Group;
   /** Top of the walls in metres (Infinity outdoors). */
   eaves: number;
+  /**
+   * What stands on a wall: shown only while the camera is on the room's side of that wall. Walls face inwards only,
+   * so from outside a wall disappears, and its windows, doors and boards must go with it instead of floating.
+   */
+  sides: { group: THREE.Group; seenFrom: (camera: THREE.Vector3) => boolean }[];
   dispose: () => void;
 }
 
@@ -175,20 +180,31 @@ function buildHall(kit: HallKit, space: Space, k: Kit3D): Omit<BuiltKit, "dispos
   quad([x, H, z,  0, top, z,  0, top, -z,   x, H, z,  0, top, -z,  x, H, -z], [z, 0, z, L, -z, L,  z, 0, -z, L, -z, 0], roof); // right slope
   quad([-x, H, z, 0, top, z, x, H, z], [0, 0, 0, 0, 0, 0], wallMat); // front gable
 
-  /* the pieces: a Hi3D model if the kit has one, else shapes with the photo crop, else plain shapes */
+  /* what stands on the left, right and back walls goes when the camera is outside that wall */
+  const onLeft = new THREE.Group();
+  const onRight = new THREE.Group();
+  const onBack = new THREE.Group();
+  group.add(onLeft, onRight, onBack);
+  const sides: BuiltKit["sides"] = [
+    { group: onLeft, seenFrom: (p) => p.x > -W / 2 },
+    { group: onRight, seenFrom: (p) => p.x < W / 2 },
+    { group: onBack, seenFrom: (p) => p.z > -D / 2 },
+  ];
+
+  /* the pieces: a Hi3D model if the kit has one, else shapes with the photo crop, else the pieces modelled in 3D */
   for (const part of parts) {
     const holder = new THREE.Group();
     holder.position.set(part.xCm / 100, part.yCm / 100, -part.zCm / 100);
     holder.rotation.y = (-part.rotationDeg * Math.PI) / 180;
     const stand = hallPiece(kit, part, k);
     holder.add(stand);
-    (part.element === "truss" ? trusses : group).add(holder);
+    (part.element === "truss" ? trusses : part.element === "window" ? onLeft : onBack).add(holder);
     const url = kit.elements[part.element].modelUrl;
     if (url) swapInModel(url, part, holder, stand, k);
   }
 
-  hallDressing(kit, space, group, trusses, k);
-  return { group, trusses, eaves: H };
+  hallDressing(kit, space, { left: onLeft, right: onRight }, trusses, k);
+  return { group, trusses, eaves: H, sides };
 }
 
 /** Replace a piece's shapes with its Hi3D model once the file is in, sized to the piece's place. */
@@ -584,7 +600,7 @@ function windowUnit(g: THREE.Group, kit: HallKit, w: number, h: number, k: Kit3D
 }
 
 /** What else the photo shows on the walls and roof: strip lights, the noticeboard, a side doorway and a heater. */
-function hallDressing(kit: HallKit, space: Space, group: THREE.Group, roofGroup: THREE.Group, k: Kit3D) {
+function hallDressing(kit: HallKit, space: Space, walls: { left: THREE.Group; right: THREE.Group }, roofGroup: THREE.Group, k: Kit3D) {
   const { keep, std } = k;
   const W = space.widthCm / 100;
   const D = space.depthCm / 100;
@@ -661,7 +677,7 @@ function hallDressing(kit: HallKit, space: Space, group: THREE.Group, roofGroup:
       const py = 0.25 - Math.floor(i / 4) * 0.5 + ((i * 53) % 5) * 0.02;
       add(new THREE.PlaneGeometry(0.28, 0.36), std(col, 0.9), px, py, 0.025);
     });
-    group.add(board);
+    walls.right.add(board);
   }
 
   // side doorway towards the back of the right wall
@@ -682,13 +698,13 @@ function hallDressing(kit: HallKit, space: Space, group: THREE.Group, roofGroup:
       f.position.set(fx, fy, 0.02);
       door.add(f);
     }
-    group.add(door);
+    walls.right.add(door);
   }
 
   // heater under the first window on the left wall
   const heater = new THREE.Mesh(keep(new THREE.BoxGeometry(0.12, 0.45, 0.9)), std("#4a3a2a", 0.6));
   heater.position.set(-W / 2 + 0.08, 0.3, D / 2 - bay * 0.5 - 0.9);
-  group.add(heater);
+  walls.left.add(heater);
 }
 
 /* ═════════ garden ═════════ */
@@ -888,7 +904,7 @@ function buildGarden(kit: GardenKit, space: Space, k: Kit3D): Omit<BuiltKit, "di
   trunk.castShadow = crown.castShadow = true;
   group.add(trunk, crown);
 
-  return { group, trusses, eaves: Infinity };
+  return { group, trusses, sides: [], eaves: Infinity };
 }
 
 /* ═════════ textures drawn in code ═════════ */

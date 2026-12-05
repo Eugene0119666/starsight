@@ -369,6 +369,14 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
           kit.trusses.visible = show;
           dirty = true;
         }
+        // windows, doors and boards go with their wall when the camera is outside it
+        for (const side of kit.sides) {
+          const seen = side.seenFrom(camera.position);
+          if (side.group.visible !== seen) {
+            side.group.visible = seen;
+            dirty = true;
+          }
+        }
       }
       if (moved || dirty) {
         dirty = false;
