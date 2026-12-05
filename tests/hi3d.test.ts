@@ -1,0 +1,52 @@
+import { describe, expect, it } from "vitest";
+import { Hi3dError, glbLinks, mayUse, readBalance, readQuote, readRpcReply, readTask, toolOutput } from "@/lib/hi3d/core";
+
+describe("Hi3D MCP replies", () => {
+  it("reads a JSON-RPC reply sent as plain JSON or as server-sent events", () => {
+    expect(readRpcReply("application/json", '{"jsonrpc":"2.0","id":3,"result":{"ok":true}}', 3)?.result).toEqual({ ok: true });
+    const sse = 'event: message\ndata: {"jsonrpc":"2.0","method":"notifications/progress"}\n\nevent: message\ndata: {"jsonrpc":"2.0","id":7,"result":{"n":1}}\n\n';
+    expect(readRpcReply("text/event-stream", sse, 7)?.result).toEqual({ n: 1 });
+    expect(readRpcReply("text/event-stream", sse, 8)).toBeNull();
+    expect(readRpcReply("application/json", "<html>", 1)).toBeNull();
+  });
+
+  it("takes a tool's structured content, else its text, and turns a tool error into an error", () => {
+    expect(toolOutput({ content: [{ type: "text", text: "x" }], structuredContent: { balance: 120 } })).toEqual({ balance: 120 });
+    expect(toolOutput({ content: [{ type: "text", text: '{"quote_id":"q1"}' }] })).toEqual({ quote_id: "q1" });
+    expect(toolOutput({ content: [{ type: "text", text: "plain words" }] })).toBe("plain words");
+    expect(() => toolOutput({ isError: true, content: [{ type: "text", text: "Not enough credits" }] })).toThrow("Not enough credits");
+  });
+
+  it("finds the quote, balance and task fields however deeply Hi3D nests them", () => {
+    expect(readQuote({ data: { quote: { quote_id: "qt_123", credits: "45" } } })).toEqual({ quoteId: "qt_123", credits: 45 });
+    expect(() => readQuote({ data: {} })).toThrow(Hi3dError);
+    expect(readBalance({ account: { balance: 255 } })).toBe(255);
+    expect(readTask({ task: { status: "SUCCEEDED", progress: 1 } })).toMatchObject({ state: "done", progress: 100 });
+    expect(readTask({ status: "running", progress: 40, next_poll_after: 1 })).toMatchObject({ state: "running", progress: 40, nextPollSec: 3 });
+    expect(readTask({ status: "failed", error: "bad image" })).toMatchObject({ state: "failed", message: "bad image" });
+    expect(readTask({ status: "queued" }).nextPollSec).toBe(10);
+  });
+
+  it("collects only https GLB links from the outputs", () => {
+    const out = { files: [{ url: "https://cdn.hi3d.ai/x/model.glb?sig=1" }, { url: "https://cdn.hi3d.ai/x/preview.png" }, { url: "http://cdn.hi3d.ai/x/old.glb" }], page: "https://hi3d.ai/m/1" };
+    expect(glbLinks(out)).toEqual(["https://cdn.hi3d.ai/x/model.glb?sig=1"]);
+  });
+});
+
+describe("who may spend credits", () => {
+  const KEY = "a-long-admin-key-0001";
+  it("needs the server's admin key, and a long one", () => {
+    expect(mayUse(KEY, KEY)).toBe(true);
+    expect(mayUse(KEY, "a-long-admin-key-0002")).toBe(false);
+    expect(mayUse(KEY, null)).toBe(false);
+    expect(mayUse(undefined, "anything")).toBe(false);
+    expect(mayUse("short", "short")).toBe(false);
+  });
+});
+
+describe("spending", () => {
+  it("only confirms a quote this server got from Hi3D", async () => {
+    const { startModel } = await import("@/lib/hi3d/server");
+    await expect(startModel("qt_made_up_by_a_browser")).rejects.toThrow("expired");
+  });
+});

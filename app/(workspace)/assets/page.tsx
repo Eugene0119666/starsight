@@ -7,6 +7,7 @@ import { TopBar } from "@/components/TopBar";
 import { Segmented } from "@/components/Segmented";
 import { AssetThumb } from "@/components/AssetThumb";
 import { useUpload } from "@/components/AssetPicker";
+import { Hi3dConnect } from "@/components/Hi3dConnect";
 import { deleteAsset, renameAsset, useAssets } from "@/lib/asset-store";
 import { MODEL_WARN_BYTES, NAME_MAX, fmtBytes, itemsUsingModel, modelRefOf, type Asset, type AssetKind } from "@/lib/assets";
 import { useDB } from "@/lib/store";
@@ -53,6 +54,8 @@ export default function AssetsPage() {
             }}
           />
         </div>
+
+        <Hi3dConnect />
 
         <div
           onDragOver={(e) => e.preventDefault()}

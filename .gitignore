@@ -31,3 +31,6 @@ coverage/
 .idea/
 .vscode/*
 !.vscode/extensions.json
+
+# Hi3D sign-in and generated models (server side, never commit)
+.data/
