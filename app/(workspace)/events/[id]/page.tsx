@@ -97,7 +97,7 @@ export default function EventWorkspace() {
         </div>
 
         <div className="mt-5">
-          {step === 1 && <PhotoVenueStep key={ev.id} space={ev.space} venueName={ev.venueName} canContinue={ev.step >= 3} onBuilt={(space) => update({ space })} onContinue={() => advance(2)} />}
+          {step === 1 && <PhotoVenueStep key={ev.id} eventId={ev.id} space={ev.space} venueName={ev.venueName} canContinue={ev.step >= 3} onBuilt={(space) => update({ space })} onContinue={() => advance(2)} />}
           {step === 2 && (
             <ItemsStep ev={ev} items={db.items} update={update} next={() => advance(3)} />
           )}

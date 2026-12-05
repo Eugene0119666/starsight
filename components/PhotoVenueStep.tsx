@@ -1,28 +1,37 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useRef, useState, type FormEvent } from "react";
-import { addFile } from "@/lib/asset-store";
-import { modelRefOf, uploadKind } from "@/lib/assets";
-import { DEFAULT_QUAD, type Wall } from "@/lib/room-from-photos";
+import { useState } from "react";
+import { Segmented } from "@/components/Segmented";
+import { SceneFromPhotos, type VisionMode } from "@/components/SceneFromPhotos";
 import type { Space } from "@/lib/types";
+import { kitOf, piecesSpace } from "@/lib/venue-kit";
 import { venueModelOf } from "@/lib/venue-model";
 
 const Preview = dynamic(() => import("@/components/ItemScene"), { ssr: false });
 
-const directions: { key: Wall; label: string }[] = [
-  { key: "front", label: "Front photo" },
-  { key: "rear", label: "Back photo" },
-  { key: "left", label: "Left photo" },
-  { key: "right", label: "Right photo" },
-];
 const dimensions = [
   { key: "depthCm", label: "Length (m)", min: 2 },
   { key: "widthCm", label: "Width (m)", min: 2 },
   { key: "heightCm", label: "Height (m)", min: 1.5 },
 ] as const;
+type Sizes = Record<(typeof dimensions)[number]["key"], string>;
 
-export function PhotoVenueStep({ space, venueName, canContinue, onBuilt, onContinue }: {
+const MODES: { v: VisionMode; label: string }[] = [
+  { v: "pieces", label: "Detailed pieces" },
+  { v: "shapes", label: "Simple shapes" },
+];
+
+/**
+ * Step 1 of Jinyang's event flow: the venue from photos. The planner types the measured sizes and adds a front photo
+ * (and back, left and right if they have them); Claude vision reads the photos (components/SceneFromPhotos). With
+ * "Detailed pieces" Claude picks the venue's coded pieces and colours and the kit's code draws them
+ * (lib/vision-pieces); "Simple shapes" builds the venue from boxes, cylinders and spheres as a GLB. Either way the
+ * planner can change it in words ("Change it") or read the photos again. Replaces the first version, which laid the
+ * photos flat on the walls.
+ */
+export function PhotoVenueStep({ eventId, space, venueName, canContinue, onBuilt, onContinue }: {
+  eventId: string;
   space: Space;
   venueName: string;
   canContinue: boolean;
@@ -30,101 +39,64 @@ export function PhotoVenueStep({ space, venueName, canContinue, onBuilt, onConti
   onContinue: () => void;
 }) {
   const model = venueModelOf(space);
-  const [files, setFiles] = useState<Partial<Record<Wall, File>>>({});
-  const [sizes, setSizes] = useState(() => ({
-    depthCm: model || canContinue ? String(space.depthCm / 100) : "",
-    widthCm: model || canContinue ? String(space.widthCm / 100) : "",
-    heightCm: model || canContinue ? String(space.heightCm / 100) : "",
+  const kit = kitOf(space);
+  const built = Boolean(model || kit);
+  const [mode, setMode] = useState<VisionMode>(model ? "shapes" : "pieces");
+  const [sizes, setSizes] = useState<Sizes>(() => ({
+    depthCm: built || canContinue ? String(space.depthCm / 100) : "",
+    widthCm: built || canContinue ? String(space.widthCm / 100) : "",
+    heightCm: built || canContinue ? String(space.heightCm / 100) : "",
   }));
-  const [dirty, setDirty] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const pending = useRef(false);
-  const complete = Boolean(files.front)
-    && dimensions.every(({ key, min }) => Number(sizes[key]) >= min && Number(sizes[key]) <= 100);
+  const valid = (s: Sizes) => dimensions.every(({ key, min }) => Number(s[key]) >= min && Number(s[key]) <= 100);
+  const cm = (s: Sizes) => ({ widthCm: Math.round(Number(s.widthCm) * 100), depthCm: Math.round(Number(s.depthCm) * 100), heightCm: Math.round(Number(s.heightCm) * 100) });
+  const complete = valid(sizes);
+  const typed: Space = complete ? { ...space, kind: "room", ...cm(sizes) } : space;
 
-  async function build(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!complete || pending.current) return;
-    pending.current = true;
-    setBusy(true);
-    setError("");
-    const urls: string[] = [];
-    try {
-      const photos: Partial<Record<Wall, { src: string; quad: typeof DEFAULT_QUAD }>> = {};
-      for (const { key } of directions) {
-        const file = files[key];
-        if (!file) continue;
-        const src = URL.createObjectURL(file);
-        urls.push(src);
-        photos[key] = { src, quad: DEFAULT_QUAD };
-      }
-      const widthCm = Math.round(Number(sizes.widthCm) * 100);
-      const depthCm = Math.round(Number(sizes.depthCm) * 100);
-      const heightCm = Math.round(Number(sizes.heightCm) * 100);
-      const { buildRoomGlb } = await import("@/lib/room-build");
-      const glb = await buildRoomGlb({ widthCm, lengthCm: depthCm, heightCm, stage: null }, photos);
-      const file = new File([glb], `${(venueName.trim() || "Venue from photos").slice(0, 58)}.glb`, { type: "model/gltf-binary" });
-      const { asset } = await addFile(file);
-      onBuilt({ kind: "room", widthCm, depthCm, heightCm, kit: null, venueModel: modelRefOf(asset) });
-      setDirty(false);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not build the venue.");
-    } finally {
-      for (const url of urls) URL.revokeObjectURL(url);
-      pending.current = false;
-      setBusy(false);
-    }
-  }
+  /** Sizes apply as they are typed, to the venue already built too, so the preview and the fit check follow them. */
+  const setSize = (key: keyof Sizes, value: string) => {
+    const next = { ...sizes, [key]: value };
+    setSizes(next);
+    if (!valid(next) || !built) return;
+    const c = cm(next);
+    onBuilt({ ...space, kind: "room", ...c, pieces: space.pieces ? { ...space.pieces, ...c } : space.pieces });
+  };
 
   return (
     <section className="card p-5 sm:p-6">
       <h2 className="text-lg font-bold">Upload images to 3D</h2>
-      <p className="mt-1 text-sm text-muted">Front photo and dimensions are required.</p>
-      <form className="mt-4 space-y-4" onSubmit={build}>
-        <fieldset disabled={busy} className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2">
-            {directions.map(({ key, label }) => (
-              <label className="block" key={key}>
-                <span className="label">{label} {key === "front" ? null : <span className="font-normal text-muted">(optional)</span>}</span>
-                <input aria-label={label} className="field" type="file" accept="image/jpeg,image/png,image/webp" onChange={(event) => {
-                  const file = event.target.files?.[0];
-                  const result = file && uploadKind(file);
-                  if (result && ("error" in result || result.kind !== "photo")) {
-                    event.target.value = "";
-                    setFiles((previous) => ({ ...previous, [key]: undefined }));
-                    setDirty(true);
-                    setError("error" in result ? result.error : "Choose a JPG, PNG or WebP photo.");
-                    return;
-                  }
-                  setFiles((previous) => ({ ...previous, [key]: file }));
-                  setDirty(true);
-                  setError("");
-                }} />
-              </label>
-            ))}
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            {dimensions.map(({ key, label, min }) => (
-              <label className="block min-w-0" key={key}>
-                <span className="label">{label}</span>
-                <input className="field" type="number" min={min} max={100} step="0.01" value={sizes[key]} onChange={(event) => {
-                  setSizes((previous) => ({ ...previous, [key]: event.target.value }));
-                  setDirty(true);
-                }} required />
-              </label>
-            ))}
-          </div>
-        </fieldset>
-        <button type="submit" className="btn-primary" disabled={!complete || busy}>{busy ? "Building 3D…" : "Build 3D venue"}</button>
-        {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
-      </form>
-      {model && (
+      <p className="mt-1 text-sm text-muted">Front photo and dimensions are required. Claude vision reads the photos and the venue is drawn at your sizes.</p>
+      <div className="mt-4 grid grid-cols-3 gap-3">
+        {dimensions.map(({ key, label, min }) => (
+          <label className="block min-w-0" key={key}>
+            <span className="label">{label}</span>
+            <input className="field" type="number" min={min} max={100} step="0.01" value={sizes[key]} onChange={(event) => setSize(key, event.target.value)} required />
+          </label>
+        ))}
+      </div>
+      <div className="mt-4 flex flex-wrap items-center gap-3">
+        <Segmented<VisionMode> value={mode} options={MODES} onChange={setMode} />
+        <span className="text-xs text-muted">{mode === "pieces" ? "Claude picks stage, curtains, windows, roof, lights and colours; the code draws them in detail." : "Claude builds the venue from simple 3D shapes, saved to Assets as a GLB."}</span>
+      </div>
+      <SceneFromPhotos
+        key={mode}
+        draftKey={eventId}
+        sp={typed}
+        name={venueName}
+        mode={mode}
+        disabledReason={complete ? null : "Enter the length, width and height first."}
+        onPieces={(p) => {
+          onBuilt(piecesSpace(p));
+          setSizes({ depthCm: String(p.depthCm / 100), widthCm: String(p.widthCm / 100), heightCm: String(p.heightCm / 100) });
+        }}
+        onBuilt={(ref) => onBuilt({ kind: "room", ...cm(sizes), kit: null, pieces: null, venueModel: ref })}
+      />
+      {built && (
         <div className="relative mt-5 h-[420px] overflow-hidden rounded-2xl border border-line" aria-label="3D venue preview" role="region">
           <Preview space={space} placements={[]} items={[]} />
         </div>
       )}
-      {(model || canContinue) && !dirty && !busy && <button type="button" className="btn-primary mt-4" onClick={onContinue}>Continue to layout</button>}
+      {kit && <p className="mt-2 text-xs text-muted">{kit.about} {kit.sizeNote}</p>}
+      {(built || canContinue) && <button type="button" className="btn-primary mt-4" onClick={onContinue}>Continue to layout</button>}
     </section>
   );
 }

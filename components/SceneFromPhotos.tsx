@@ -61,6 +61,7 @@ export function SceneFromPhotos({
   sp,
   name,
   mode = "shapes",
+  disabledReason = null,
   onBuilt,
   onPieces,
   onClose,
@@ -69,6 +70,8 @@ export function SceneFromPhotos({
   sp: Space;
   name: string;
   mode?: VisionMode;
+  /** Why reading is not possible yet (e.g. the sizes are missing), or null. */
+  disabledReason?: string | null;
   onBuilt?: (ref: string) => void;
   onPieces?: (pieces: VenuePieces) => void;
   onClose?: () => void;
@@ -215,7 +218,7 @@ export function SceneFromPhotos({
             ? "Claude only chooses the pieces and colours; the code draws them. Sizes stay the ones you measured."
             : "The shapes are simple boxes, cylinders and spheres, so the venue looks blocky, and it is Claude's reading of the photos, not a measurement."}
         </p>
-        <button type="button" className={`${last ? "btn-ghost" : "btn-primary"} ml-auto px-4 py-2 text-xs`} disabled={busy || !photos.front} onClick={() => build(false)}>
+        <button type="button" className={`${last ? "btn-ghost" : "btn-primary"} ml-auto px-4 py-2 text-xs`} disabled={busy || !photos.front || Boolean(disabledReason)} onClick={() => build(false)}>
           {last ? <RefreshCw className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />} {busy ? "Reading…" : last ? "Read again" : count > 1 ? `Read ${count} photos` : "Read the photo"}
         </button>
       </div>
@@ -236,12 +239,13 @@ export function SceneFromPhotos({
             />
           </label>
           <div className="mt-1 flex justify-end">
-            <button type="button" className="btn-primary px-4 py-2 text-xs" disabled={busy || !photos.front || !change.trim()} onClick={() => build(true)}>
+            <button type="button" className="btn-primary px-4 py-2 text-xs" disabled={busy || !photos.front || !change.trim() || Boolean(disabledReason)} onClick={() => build(true)}>
               <PencilLine className="h-3.5 w-3.5" /> {busy ? "Changing…" : "Change it"}
             </button>
           </div>
         </div>
       )}
+      {disabledReason && !busy && <p className="mt-2 text-muted">{disabledReason}</p>}
       {note && (
         <p className={`mt-2 ${note.ok ? "text-sage" : "text-red-300"}`} role="status">
           {note.text}

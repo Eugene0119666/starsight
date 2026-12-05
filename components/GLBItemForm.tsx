@@ -1,18 +1,27 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { Wand2 } from "lucide-react";
 import { AssetPicker, useUpload } from "@/components/AssetPicker";
+import { Hi3dMakeModel, type Hi3dSubject } from "@/components/Hi3dMakeModel";
+import { decorPrompt } from "@/lib/hi3d/core";
+import { itemFacts } from "@/lib/hi3d/prompt";
 import { findModel, useAssets } from "@/lib/asset-store";
 import { modelRefOf } from "@/lib/assets";
 import { emptyItem, PRICE_MAX_SEN, SIZE_MAX_CM, type ItemFields } from "@/lib/items";
 import { toSen } from "@/lib/quote";
 
-export function GLBItemForm({ initial = emptyItem(), onSave }: { initial?: ItemFields; onSave: (fields: ItemFields) => void }) {
+/**
+ * An item is a GLB with a name and a price; its size is read from the GLB. The GLB is uploaded, picked from Assets,
+ * or made here from photos with Hi3D (Claude writes the description Hi3D gets, components/Hi3dMakeModel).
+ */
+export function GLBItemForm({ initial = emptyItem(), hi3dKey = "new-item", onSave }: { initial?: ItemFields; hi3dKey?: string; onSave: (fields: ItemFields) => void }) {
   const assets = useAssets();
   const [name, setName] = useState(initial.name);
   const [price, setPrice] = useState(String(initial.priceSen / 100));
   const [model, setModel] = useState(initial.modelUrl);
   const [picking, setPicking] = useState(false);
+  const [withHi3d, setWithHi3d] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const pick = (asset: NonNullable<ReturnType<typeof findModel>>) => {
@@ -55,12 +64,35 @@ export function GLBItemForm({ initial = emptyItem(), onSave }: { initial?: ItemF
       <label className="block"><span className="label">Price (MYR)</span><input className="field" type="number" min="0" max={PRICE_MAX_SEN / 100} step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} required /></label>
       <div>
         <label className="block"><span className="label">GLB model</span><input className="field" type="file" accept=".glb,model/gltf-binary" disabled={saving || upload.busy} onChange={(e) => { void upload.upload(e.target.files, "model"); e.target.value = ""; }} /></label>
-        <button type="button" className="btn-ghost mt-2" disabled={saving || upload.busy} onClick={() => setPicking(true)}>Choose from Assets</button>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button type="button" className="btn-ghost" disabled={saving || upload.busy} onClick={() => setPicking(true)}>Choose from Assets</button>
+          {!withHi3d && (
+            <button type="button" className="btn-ghost" disabled={saving || upload.busy} onClick={() => setWithHi3d(true)}>
+              <Wand2 className="h-4 w-4" /> Make it from photos with Hi3D
+            </button>
+          )}
+        </div>
         {model && <p className="mt-2 text-sm text-muted">{selected?.name ?? model.split("/").at(-1)}</p>}
       </div>
+      {withHi3d && (
+        <div>
+          <div className="mb-1 flex justify-end">
+            <button type="button" className="text-sm text-muted hover:text-ink" onClick={() => setWithHi3d(false)}>
+              Close Hi3D
+            </button>
+          </div>
+          <Hi3dMakeModel subject={hi3dSubject(hi3dKey, { ...initial, name })} onModel={(ref) => { setModel(ref); setError(""); }} />
+        </div>
+      )}
       {picking && <AssetPicker kind="model" onClose={() => setPicking(false)} onPick={(asset) => { pick(asset); setPicking(false); }} />}
       {(error || upload.error) && <p role="alert" className="text-sm text-red-400">{error || upload.error}</p>}
       <button className="btn-primary" disabled={saving || upload.busy || !model}>{saving || upload.busy ? "Saving…" : "Save item"}</button>
     </form>
   );
+}
+
+/** What Hi3D makes for this item: its photo if it has one, and its name, kind, size and colours for Claude's description. */
+function hi3dSubject(key: string, item: ItemFields): Hi3dSubject {
+  const name = item.name.trim() || "Décor item";
+  return { key, kind: "item", name, photo: item.photo ?? null, facts: itemFacts(item), template: decorPrompt({ ...item, name }) };
 }
