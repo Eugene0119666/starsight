@@ -31,15 +31,15 @@ const GOLD = "#c9a24a";
 const IVORY = "#f3ead7";
 const BLUSH = "#e9c3b5";
 
-/** A round table with a chair on each side, facing it. */
+/** A round table with a chair on each side, facing it. The chair model faces the guests at 0°, so the far one keeps 0°. */
 function tableSet(xCm: number, zCm: number): Placement[] {
   const r = 128;
   return [
     at(TABLE, xCm, zCm, 0, IVORY),
-    at(CHAIR, xCm, zCm + r, 180, GOLD),
-    at(CHAIR, xCm, zCm - r, 0, GOLD),
-    at(CHAIR, xCm + r, zCm, 270, GOLD),
-    at(CHAIR, xCm - r, zCm, 90, GOLD),
+    at(CHAIR, xCm, zCm + r, 0, GOLD),
+    at(CHAIR, xCm, zCm - r, 180, GOLD),
+    at(CHAIR, xCm + r, zCm, 90, GOLD),
+    at(CHAIR, xCm - r, zCm, 270, GOLD),
   ];
 }
 

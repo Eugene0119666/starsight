@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { Box, Coins, Shield } from "lucide-react";
+import { Coins, Shield } from "lucide-react";
 import { TopBar } from "@/components/TopBar";
 import { AssetThumb } from "@/components/AssetThumb";
 import { ItemThumb } from "@/components/ItemThumb";
@@ -131,7 +131,7 @@ export default function AssetsPage() {
                   <tr key={item.id}>
                     <td className="px-4 py-3">
                       <Link href={edit} className="flex items-center gap-3 font-semibold hover:underline">
-                        {asset ? <AssetThumb asset={asset} className="h-10 w-10 shrink-0" /> : item.modelUrl ? <Box className="h-5 w-5 shrink-0" /> : <ItemThumb item={item} className="h-10 w-10 shrink-0" />}
+                        {asset ? <AssetThumb asset={asset} className="h-10 w-10 shrink-0" /> : <ItemThumb item={item} className="h-10 w-10 shrink-0" />}
                         {item.name}
                       </Link>
                     </td>
