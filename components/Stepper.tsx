@@ -17,7 +17,7 @@ export function Stepper<S extends number>({
   onSelect: (s: S) => void;
 }) {
   return (
-    <div className="card grid grid-cols-2 overflow-hidden sm:grid-cols-4">
+    <div className={`card grid grid-cols-2 overflow-hidden ${steps.length === 5 ? "sm:grid-cols-3 lg:grid-cols-5" : "sm:grid-cols-4"}`}>
       {steps.map(({ title, icon: Icon }, i) => {
         const n = (i + 1) as S;
         const active = n === current;

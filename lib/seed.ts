@@ -1,0 +1,199 @@
+import { defaultLines } from "./budget";
+import { makeConcept, styleOf } from "./styles";
+import type { Item, Placement, Space, SpaceKind, Step, StyleId, Theme, VenueType, WeddingEvent } from "./types";
+
+/**
+ * Demo data and the shape upgrade for data already saved in a browser.
+ * Pure functions (no window), so they can be tested.
+ */
+
+export const DB_VERSION = 2;
+
+export interface DB {
+  version: number;
+  events: WeddingEvent[];
+  items: Item[];
+}
+
+export const T0 = Date.UTC(2026, 11, 5, 3, 0, 0);
+const MIN = 60e3;
+const HOUR = 3600e3;
+
+export const newId = (prefix: string) => `${prefix}-${Math.random().toString(36).slice(2, 8)}`;
+
+const ROOM: Record<VenueType, Omit<Space, "kind">> = {
+  Ballroom: { widthCm: 2400, depthCm: 3600, heightCm: 700 },
+  Dewan: { widthCm: 1800, depthCm: 2400, heightCm: 600 },
+  Garden: { widthCm: 1500, depthCm: 2000, heightCm: 400 },
+  Beach: { widthCm: 1200, depthCm: 1600, heightCm: 400 },
+};
+
+/** Starting sizes when the planner picks a kind of space. Always editable. */
+export function defaultSpace(kind: SpaceKind, venue: VenueType): Space {
+  if (kind === "stage") return { kind, widthCm: 300, depthCm: 250, heightCm: 300 };
+  if (kind === "table") return { kind, widthCm: 180, depthCm: 180, heightCm: 60 };
+  return { kind, ...ROOM[venue] };
+}
+
+export function defaultThemes(style: StyleId): Theme[] {
+  const s = styleOf(style);
+  return [{ name: s.label, palette: [...s.palette] }];
+}
+
+function item(over: Partial<Item> & Pick<Item, "id" | "name" | "vendor" | "category" | "widthCm" | "depthCm" | "heightCm" | "priceSen">): Item {
+  return { priceUnit: "rent", colours: [], photo: null, modelUrl: null, status: "approved", note: "", createdAt: T0 - 26 * HOUR, reviewedAt: T0 - 25 * HOUR, ...over };
+}
+
+/** Two vendors, six items. Sizes in cm, prices in sen. Figures are made up for the demo. */
+export function seedItems(): Item[] {
+  return [
+    item({ id: "it-arch", name: "Floral arch", vendor: "Melati Florist", category: "Arch", widthCm: 240, depthCm: 60, heightCm: 240, priceSen: 35000, colours: ["#f3ead7", "#d9b26a"] }),
+    item({ id: "it-backdrop", name: "Rattan backdrop panel", vendor: "Melati Florist", category: "Backdrop", widthCm: 320, depthCm: 30, heightCm: 250, priceSen: 45000, colours: ["#c8a67a"] }),
+    item({ id: "it-lantern", name: "Paper lantern", vendor: "Seri Ayu Events", category: "Lighting", widthCm: 30, depthCm: 30, heightCm: 45, priceSen: 1500, colours: ["#f6e7c8", "#c94f3d"] }),
+    item({ id: "it-pelamin", name: "Pelamin set, two seats", vendor: "Seri Ayu Events", category: "Pelamin", widthCm: 360, depthCm: 150, heightCm: 260, priceSen: 280000, colours: ["#1f4d3a", "#d9b26a"] }),
+    item({ id: "it-stand", name: "Flower stand", vendor: "Melati Florist", category: "Florals", widthCm: 45, depthCm: 45, heightCm: 120, priceSen: 8000, colours: ["#f3ead7"] }),
+    item({
+      id: "it-easel",
+      name: "Welcome sign easel",
+      vendor: "Seri Ayu Events",
+      category: "Signage",
+      widthCm: 60,
+      depthCm: 45,
+      heightCm: 170,
+      priceSen: 6000,
+      status: "review",
+      reviewedAt: null,
+      createdAt: T0 - 2 * HOUR,
+    }),
+  ];
+}
+
+const place = (itemId: string, xCm: number, zCm: number, qty = 1, id = `pl-${itemId}-${xCm}-${zCm}`): Placement => ({ id, itemId, qty, xCm, zCm, rotationDeg: 0, tint: null });
+
+export function baseEvent(over: Partial<WeddingEvent> & { id: string; style: StyleId }): WeddingEvent {
+  const s = styleOf(over.style);
+  const venueType = over.venueType ?? "Ballroom";
+  return {
+    couple: "",
+    date: "",
+    venueType,
+    venueName: "",
+    guests: 200,
+    budget: null,
+    palette: [...s.palette],
+    notes: "",
+    referenceImage: null,
+    step: 1,
+    concept: null,
+    layout: { tableShape: "round", focal: s.focal, aisle: true, florals: "light", lighting: "warm", ...s.layout },
+    shots: [],
+    lines: [],
+    space: defaultSpace("room", venueType),
+    placements: [],
+    deliverySen: 0,
+    themes: defaultThemes(over.style),
+    share: { slug: "", published: false, showBudget: false, publishedAt: null },
+    feedback: [],
+    createdAt: T0,
+    updatedAt: T0,
+    ...over,
+  };
+}
+
+export function seedDB(): DB {
+  const aisyah = baseEvent({
+    id: "aisyah-daniel",
+    style: "malay",
+    couple: "Aisyah & Daniel",
+    date: "2027-03-20",
+    venueType: "Dewan",
+    venueName: "Dewan Seri Cempaka, Shah Alam",
+    guests: 400,
+    budget: 45000,
+    notes: "Bride wants emerald and gold, family prefers a classic pelamin.",
+    step: 5,
+    space: { kind: "room", widthCm: 1800, depthCm: 2400, heightCm: 600 },
+    placements: [place("it-pelamin", 0, 1100), place("it-stand", -240, 1100), place("it-stand", 240, 1100), place("it-lantern", 0, 600, 20)],
+    deliverySen: 15000,
+    themes: [
+      { name: "Emerald & gold", palette: [...styleOf("malay").palette] },
+      { name: "Ivory & sage", palette: ["#5f7161", "#f4efe6", "#c9b79c", "#8a6f4e"] },
+    ],
+    share: { slug: "aisyah-daniel", published: true, showBudget: true, publishedAt: T0 - 4 * HOUR + 18 * MIN },
+    createdAt: T0 - 5 * HOUR,
+    updatedAt: T0 - HOUR,
+  });
+  aisyah.concept = makeConcept(aisyah);
+  aisyah.lines = defaultLines(aisyah)
+    // the pelamin is now a vendor item with a real price, so drop its estimate line
+    .filter((l) => l.item !== "Pelamin set-up")
+    .map((l, i) =>
+      i === 0 ? { ...l, vendor: "Dewan Seri Cempaka", unitCost: 2800, status: "Confirmed" as const } : i === 1 ? { ...l, vendor: "Katering Mak Long", unitCost: 48, status: "Quoted" as const } : l,
+    );
+
+  // The doc's worked example: a 3.0 m stage wall, an arch 2.4 m wide, 10 lanterns, RM80 delivery = RM580.
+  const priya = baseEvent({
+    id: "priya-arjun",
+    style: "garden",
+    couple: "Priya & Arjun",
+    date: "2027-01-16",
+    venueType: "Garden",
+    venueName: "Glasshouse garden, Seputeh",
+    guests: 150,
+    budget: 35000,
+    step: 4,
+    space: { kind: "stage", widthCm: 300, depthCm: 250, heightCm: 300 },
+    placements: [place("it-arch", 0, 60), place("it-lantern", 0, -80, 10)],
+    deliverySen: 8000,
+    createdAt: T0 - 3 * HOUR,
+    updatedAt: T0 - 2 * HOUR,
+  });
+  priya.concept = makeConcept(priya);
+
+  const mei = baseEvent({
+    id: "meiling-jason",
+    style: "chinese",
+    couple: "Mei Ling & Jason",
+    date: "2027-05-08",
+    venueType: "Ballroom",
+    guests: 300,
+    budget: 80000,
+    step: 1,
+    createdAt: T0 - 9000e3,
+    updatedAt: T0 - 9000e3,
+  });
+
+  return { version: DB_VERSION, events: [aisyah, priya, mei], items: seedItems() };
+}
+
+const STEP_FROM_V1: Record<number, Step> = { 1: 1, 2: 2, 3: 4, 4: 5 };
+
+/** Bring saved data up to the current shape. v1 (no version) had four steps and no items, space or placements. */
+export function normalizeDB(raw: unknown): DB {
+  if (!raw || typeof raw !== "object" || !Array.isArray((raw as { events?: unknown }).events)) return seedDB();
+  const r = raw as { version?: number; events: Partial<WeddingEvent>[]; items?: Item[] };
+  const v1 = !r.version || r.version < 2;
+  const events = r.events
+    .filter((e): e is Partial<WeddingEvent> & { id: string } => !!e && typeof e.id === "string")
+    .map((e) => {
+      const style = (e.style ?? "malay") as StyleId;
+      const b = baseEvent({ id: e.id, style, venueType: e.venueType ?? "Ballroom" });
+      const step = v1 ? (STEP_FROM_V1[e.step ?? 1] ?? 1) : ((e.step ?? 1) as Step);
+      return {
+        ...b,
+        ...e,
+        style,
+        step,
+        space: e.space ?? b.space,
+        placements: Array.isArray(e.placements) ? e.placements : [],
+        deliverySen: typeof e.deliverySen === "number" ? e.deliverySen : 0,
+        themes: Array.isArray(e.themes) && e.themes.length ? e.themes : b.themes,
+        share: { ...b.share, ...(e.share ?? {}), publishedAt: e.share?.publishedAt ?? null },
+        feedback: Array.isArray(e.feedback) ? e.feedback : [],
+        lines: Array.isArray(e.lines) ? e.lines : [],
+        shots: Array.isArray(e.shots) ? e.shots : [],
+      } as WeddingEvent;
+    });
+  const items = Array.isArray(r.items) && r.items.length ? r.items : seedItems();
+  return { version: DB_VERSION, events, items };
+}
