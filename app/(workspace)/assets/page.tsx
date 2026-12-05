@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useRef, useState } from "react";
-import { Loader2, Pencil, Plus, Trash2, TriangleAlert, Upload } from "lucide-react";
+import { Cloud, Loader2, Pencil, Plus, Trash2, TriangleAlert, Upload } from "lucide-react";
 import { TopBar } from "@/components/TopBar";
 import { Segmented } from "@/components/Segmented";
 import { AssetThumb } from "@/components/AssetThumb";
 import { useUpload } from "@/components/AssetPicker";
 import { Hi3dConnect } from "@/components/Hi3dConnect";
+import { LibraryStatus } from "@/components/LibraryStatus";
 import { deleteAsset, renameAsset, useAssets } from "@/lib/asset-store";
 import { MODEL_WARN_BYTES, NAME_MAX, fmtBytes, itemsUsingModel, modelRefOf, type Asset, type AssetKind } from "@/lib/assets";
 import { useDB } from "@/lib/store";
@@ -15,8 +16,8 @@ import { useDB } from "@/lib/store";
 type Filter = "all" | AssetKind;
 
 /**
- * The asset library: photos and 3D models added once and picked again for any item or event. Files stay in this
- * browser; built-in models come from the app's public/models folder.
+ * The asset library: photos and 3D models added once and picked again for any item or event. Files are kept in this
+ * browser and, with the studio key, in the studio library on the app server; built-in models come from public/models.
  */
 export default function AssetsPage() {
   const lib = useAssets();
@@ -56,6 +57,7 @@ export default function AssetsPage() {
         </div>
 
         <Hi3dConnect />
+        <LibraryStatus />
 
         <div
           onDragOver={(e) => e.preventDefault()}
@@ -92,8 +94,9 @@ export default function AssetsPage() {
         {!lib.ready && <p className="mt-2 text-sm text-muted">Loading your assets…</p>}
 
         <p className="mt-8 max-w-3xl text-xs leading-relaxed text-muted">
-          Uploaded files stay in this browser. When you publish a client link, the 3D models it uses are copied to the app server so the client’s phone can show them. Photos are copied into each item or
-          event that uses them, so deleting a photo here changes nothing else.
+          Uploaded files are kept in this browser, and in the studio library when it is on: another laptop with the studio key lists them at once and downloads each file the first time it is used.
+          When you publish a client link, the 3D models it uses are copied with it so the client’s phone can show them. Photos are copied into each item or event that uses them, so deleting a photo
+          here changes nothing else.
         </p>
       </main>
     </>
@@ -125,6 +128,11 @@ function AssetCard({ asset: a, usedBy }: { asset: Asset; usedBy: string[] }) {
           )}
           <div className="mt-0.5 text-xs text-muted">
             {a.kind === "photo" ? "Photo" : "3D model"} · {fmtBytes(a.bytes)} · {a.builtIn ? "Built in" : "Uploaded"}
+            {a.synced && (
+              <span className="ml-1.5 inline-flex items-center gap-1 text-emerald-300" title="Saved in the studio library">
+                <Cloud className="h-3 w-3" /> In the library
+              </span>
+            )}
           </div>
           {a.kind === "model" && (
             <div className="mt-1 text-xs text-muted">{usedBy.length ? `Used by ${usedBy.join(", ")}` : "Not used by any item"}</div>
@@ -153,7 +161,7 @@ function AssetCard({ asset: a, usedBy }: { asset: Asset; usedBy: string[] }) {
                 <span className="text-red-300">Used by {usedBy.length === 1 ? "an item" : `${usedBy.length} items`}. Pick another model for {usedBy.length === 1 ? "it" : "them"} first.</span>
               ) : (
                 <>
-                  <span className="text-red-300">Delete from this browser?</span>
+                  <span className="text-red-300">{a.synced ? "Delete from the library and every laptop?" : "Delete from this browser?"}</span>
                   <button type="button" className="font-semibold text-red-300 hover:underline" onClick={() => void deleteAsset(a.id)}>
                     Delete
                   </button>

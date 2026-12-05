@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { KeyRound, Link2, Loader2, LogOut, Sparkles } from "lucide-react";
-import { Hi3dCallError, hi3d, saveKey, savedKey, type Hi3dStatus } from "@/lib/hi3d/client";
+import { Link2, Loader2, LogOut, Sparkles } from "lucide-react";
+import { Hi3dCallError, hi3d, onKeySaved, savedKey, type Hi3dStatus } from "@/lib/hi3d/client";
+import { StudioKeyForm } from "./StudioKeyForm";
 
 type View = { s: "loading" } | { s: "off"; message: string } | { s: "key"; message?: string } | { s: "ready"; status: Hi3dStatus } | { s: "error"; message: string };
 
@@ -19,7 +20,6 @@ const BACK: Record<string, string> = {
 export function Hi3dConnect() {
   const [view, setView] = useState<View>({ s: "loading" });
   const [busy, setBusy] = useState(false);
-  const [key, setKey] = useState("");
   const [note, setNote] = useState<{ text: string; bad: boolean } | null>(null);
 
   const refresh = useCallback(async () => {
@@ -42,6 +42,7 @@ export function Hi3dConnect() {
       window.history.replaceState(null, "", window.location.pathname);
     }
     void refresh();
+    return onKeySaved(() => void refresh());
   }, [refresh]);
 
   const act = async (f: () => Promise<void>) => {
@@ -94,22 +95,11 @@ export function Hi3dConnect() {
       {view.s === "off" && <p className="mt-3 text-sm text-muted">{view.message}</p>}
       {view.s === "error" && <p className="mt-3 text-sm text-red-400">{view.message}</p>}
       {view.s === "key" && (
-        <form
-          className="mt-3 flex flex-wrap items-center gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            saveKey(key);
-            setKey("");
-            void refresh();
-          }}
-        >
-          <KeyRound className="h-4 w-4 text-muted" />
-          <input type="password" autoComplete="off" aria-label="Admin key" className="field max-w-xs py-1.5" placeholder="Admin key (HI3D_ADMIN_KEY)" value={key} onChange={(e) => setKey(e.target.value)} />
-          <button type="submit" className="btn-ghost px-3 py-1.5 text-xs" disabled={!key.trim()}>
-            Use this key
-          </button>
-          <span className="w-full text-xs text-muted">{view.message ?? "Only people with the server’s admin key can spend Hi3D credits. This browser keeps the key."}</span>
-        </form>
+        <StudioKeyForm
+          primary
+          placeholder="Studio key (HI3D_ADMIN_KEY)"
+          note={view.message ?? "Only people with the server’s studio key can spend Hi3D credits or use the studio library. This browser keeps the key."}
+        />
       )}
       {view.s === "ready" && view.status.connected && (
         <p className="mt-3 text-xs text-muted">Each model is checked against a {view.status.maxCredits}-credit limit before anything is spent, and you confirm every price first.</p>

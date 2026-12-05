@@ -59,6 +59,7 @@ protodrop/
 │       ├── share/[slug]/feedback/      C  POST the client's response
 │       ├── share/[slug]/models/[id]/   B  uploaded models a published page uses (GET, HEAD, PUT)
 │       ├── hi3d/                       B  Hi3D from the app: status, connect, callback, disconnect, quote, generate, task/[id], task/[id]/model
+│       ├── library/                    B  studio library: list, assets/[id] (record, upload, file), templates/[id]
 │       ├── models/route.ts             B  lists the built-in GLBs in public/models
 │       └── render/route.ts             B  AI concept endpoint, returns 501 until set up
 ├── components/
@@ -72,6 +73,9 @@ protodrop/
 │   ├── venue-kit-3d.ts                 B  draws a venue kit: the hall with photo crops, or the garden
 │   ├── ModelCheck.tsx                  B  model preview and size test on the item page
 │   ├── Hi3dConnect.tsx                 B  Hi3D connection card on the Assets page
+│   ├── StudioKeyForm.tsx               B  the one field where a browser is given the studio key
+│   ├── LibraryStatus.tsx               B  studio library card on the Assets page: saved, uploading, space used
+│   ├── Templates.tsx                   B  "Save as template" on an event, and the template list on the Events page
 │   ├── Hi3dMakeModel.tsx               B  "Make 3D model with Hi3D" on the item page: up to 4 pictures, video frames, description
 │   ├── RoomFromPhotos.tsx              B  "Build from photos" on the brief: a photo per wall, drag its corners, build the venue
 │   ├── VenueScene.tsx                  B  procedural 3D venue (step 4, not to scale)
@@ -88,7 +92,9 @@ protodrop/
 │   ├── video-frames.ts                 B  picks sharp, different frames from a video for Hi3D
 │   ├── glb.ts                          B  shared GLB loader and cache (paths and asset references)
 │   ├── assets.ts                       B  asset rules: references, upload limits, which items use a model
-│   ├── asset-store.ts                  B  asset library in the browser (IndexedDB)
+│   ├── asset-store.ts                  B  asset library in the browser (IndexedDB), kept in step with the studio library
+│   ├── library.ts                      B  studio library rules: templates, file paths, sync plan (no network)
+│   ├── library-client.ts, templates-client.ts B  browser calls to /api/library; save and start templates
 │   ├── model-thumb.ts                  B  one still picture of a GLB for the library
 │   ├── hi3d/core.ts                    B  Hi3D reply reading, admin-key check, model settings (no network)
 │   ├── hi3d/server.ts                  B  Hi3D sign-in (OAuth), MCP tool calls, quote cap, download and shrink
@@ -104,6 +110,8 @@ protodrop/
 │   ├── share-server.ts                 C  client pages: Neon when DATABASE_URL is set, else server memory
 │   ├── server/db.ts, kv.ts, files.ts      Neon tables, small saved values, files (Blob or .data)
 │   ├── server/model-shrink.ts          B  shrinks a Hi3D GLB inside the server (glTF Transform, Meshopt, WebP)
+│   ├── server/library-store.ts         B  studio library store: Neon and Blob, or a JSON file on a laptop
+│   ├── server/library-http.ts, owner.ts B  route helpers; whose library a request uses (the seam for user accounts)
 │   ├── share-client.ts                 C  publish, sync, send responses
 │   ├── image.ts                           photo resize before saving
 │   └── styles.ts                          brand name, style presets, template concept
@@ -112,7 +120,7 @@ protodrop/
 ├── docs/hi3d-proof/                    B  input, settings, task ID and credits for every model
 ├── scripts/shrink-model.mjs            B  shrinks a Hi3D GLB for the web (glTF Transform through npx)
 ├── scene-editor/                       B  Jinyang's standalone 360° scene editor (Python server, raw WebGL); its viewer logic is ported into the app
-├── tests/                              C/B fit, quote, messages, seed, items, share store, model size, venue kit, venue model, video frames, assets, hi3d, storage
+├── tests/                              C/B fit, quote, messages, seed, items, share store, model size, venue kit, venue model, video frames, assets, hi3d, storage, room from photos, library
 ├── vitest.config.mts
 └── package.json
 ```
@@ -136,8 +144,9 @@ Not built in part B yet: overlap checks between items, and splitting a fused Hi3
 | Planner data | Browser localStorage with seed data | Used. Supabase on hold |
 | Client pages | Neon Postgres when `DATABASE_URL` is set, else the app server's memory; their 3D models in Vercel Blob (or the `.data` folder on a laptop) | Neon used locally; Blob not tried yet |
 | 3D generation | Hi3D's official MCP called by the app server with the planner's own sign-in (personal credits), shrunk with glTF Transform (Meshopt, WebP) | Built. Not yet run for a real model from the app |
-| Tests | Vitest | 93 tests |
-| Hosting | Vercel (Hobby, free for non-commercial use) with Neon and Vercel Blob | Ready, not deployed yet |
+| Studio library | Asset list and templates in Neon, asset files in Vercel Blob, behind the studio key | Built; tried on a laptop server, not yet on Vercel |
+| Tests | Vitest | 136 tests |
+| Hosting | Vercel (Hobby, free for non-commercial use) with Neon and Vercel Blob | Deployed at protodrop.vercel.app from `main` |
 
 Cost: the local demo costs RM0 apart from Hi3D credits. Photos are resized to at most 900 px before saving so the browser store does not fill up.
 
@@ -190,13 +199,14 @@ Vercel's functions keep no memory or files between requests, so three things mov
 | Client pages and responses | Server memory | Neon Postgres (`pd_shares`, `pd_share_feedback`), tables made on first use |
 | 3D models on client links | Server memory, or `.data/files` with a database | Vercel Blob. The planner's browser uploads straight to Blob (a function takes at most 4.5 MB), then the server checks the file's hash before listing it |
 | Hi3D sign-in, quotes and finished models | `.data/` | Neon (`pd_kv`) and Blob |
+| Studio library: assets and templates | `.data/library.json` and `.data/files/library` | Neon (`pd_library_assets`, `pd_library_templates`) and Blob |
 
 Steps:
 
 1. **Database.** Claim the trial Neon database in `.env.local` (it expires otherwise), or add Neon from the Vercel Marketplace. Either way the project needs `DATABASE_URL`.
 2. **Import the repo** at vercel.com/new. Framework: Next.js; the defaults are right.
 3. **Blob.** In the project's Storage tab, create a Blob store with **public** access and connect it; this sets `BLOB_READ_WRITE_TOKEN`. Public because a client's phone loads models straight from it; the addresses are long and random, and nothing else is stored there.
-4. **Variables:** `DATABASE_URL`, `HI3D_ADMIN_KEY` (`openssl rand -hex 16`), and optionally `HI3D_SECRET` and `HI3D_MAX_CREDITS`. Redeploy.
+4. **Variables:** `DATABASE_URL`, `HI3D_ADMIN_KEY` (`openssl rand -hex 16`), and optionally `HI3D_SECRET`, `HI3D_MAX_CREDITS`, `STUDIO_KEY` and `LIBRARY_MAX_MB` (see [Studio library](#studio-library)). Redeploy.
 5. Open `/assets` on the live address, type the key and press Connect Hi3D. Hi3D's sign-in sends you back to `/api/hi3d/callback` on the same address.
 
 **Cost:** RM0 on the Hobby plan, Neon's free plan and Blob's free allowance (1 GB stored, 10 GB transfer a month). The Hobby plan is for personal, non-commercial use only: a studio using the app for paid work needs Vercel Pro.
@@ -212,6 +222,17 @@ Before, every new item meant uploading its photo again, and a 3D model had to be
 - **The same file twice is kept once**: the id is the start of the file's SHA-256.
 - **Where files live:** the browser's IndexedDB, which holds far more than localStorage, so a few-MB model fits. Nothing is uploaded until a client link uses it. Then, after publishing, the planner's browser sends each uploaded model the page uses to the app server (`/api/share/<slug>/models/<id>`), and the client's phone loads it from there. The server only takes a model the page's items point at, and only if the bytes hash to its id.
 - **Limits:** photos up to 8 MB before resizing; models up to 50 MB, with a warning above 8 MB (shrink them with `npm run shrink-model`); a model in use cannot be deleted until its items point elsewhere.
+
+## Studio library
+
+The asset library and event templates are also saved on the app server, so they follow the planner to any laptop.
+
+- **Turning it on.** The server needs `STUDIO_KEY` (16+ characters), or it uses `HI3D_ADMIN_KEY`. Each laptop types that key once on the Assets page (in the Hi3D card, which asks for the same key) and the browser keeps it. Without it nothing leaves the browser, as before.
+- **Assets.** A new photo or model is uploaded in the background. On Vercel the browser sends the file straight to Blob (a function takes at most 4.5 MB) and the server checks its size and hash before listing it in Neon. Another laptop lists the files at once and downloads each one the first time it is used, so opening the library costs no transfer. Renames and deletions reach the other laptops at their next load.
+- **Templates.** "Save as template" on an event keeps its space, layout, colours, budget lines, concept and the items it places (a copy of each, with its photo). It leaves out the couple, date, budget, notes, reference photo, client link and responses. "Start an event" on the Events page makes a new event from it; items that this browser lacks are added. A template can be up to 3.5 MB, and a studio can keep 200.
+- **Where it is kept.** Neon and Blob when the server has both (`DATABASE_URL`, `BLOB_READ_WRITE_TOKEN`); on a laptop without Blob, `.data/library.json` and `.data/files/library`. The two are never mixed, so a laptop sharing the Neon database never lists files only it has. On Vercel without both, the library is off.
+- **Cost.** Blob's free plan has 1 GB stored and 10 GB transfer a month, and Vercel blocks the store for 30 days if a free plan goes over. So the library stops taking files at 500 MB (change it with `LIBRARY_MAX_MB`), never lists the Blob store (list calls count against a smaller allowance), and keeps each file once: its name is its hash. Blob files are public to anyone with the address, so each studio's files sit in a folder named from a hash of the key.
+- **User accounts.** For now one key means one shared studio library. `lib/server/owner.ts` decides whose library a request uses; when sign-in arrives it returns the signed-in user instead, and nothing else changes.
 
 ## A venue from one photo
 
@@ -266,7 +287,7 @@ How it works (`lib/room-from-photos.ts`, tested in `tests/room-from-photos.test.
 - A venue from wall photos is a box: walls are flat pictures, so doors, windows and a stage recess have no depth, and the floor is one colour. A slanted roof, columns or an L-shaped hall are not modelled. A photo that shows only part of a wall is stretched over the whole wall. Wall photos are not saved after a reload.
 - Only the pelamin has a Hi3D model, made from a simulated picture. Hi3D returns a whole set as one mesh, so its parts cannot be moved separately.
 - Tint recolours the whole model: shading comes from the model, colour from the tint.
-- The asset library is kept per browser. Another laptop starts with an empty library, and clearing site data empties it. Models sent with a client link are kept with the page: in server memory without a database (cleared on restart, 30 MB each, 300 MB in all), else in Blob or `.data/files`.
+- Without the studio key the asset library is kept per browser: another laptop starts with an empty library, and clearing site data empties it. With the key, see [Studio library](#studio-library). Events and items are still kept per browser; only templates of them are shared. Models sent with a client link are kept with the page: in server memory without a database (cleared on restart, 30 MB each, 300 MB in all), else in Blob or `.data/files`.
 - The village hall's sizes are estimated from the court lines in one photo, and the garden's from one photo by eye, not measured on site. The photo crops are flat: the stage and its curtains have no depth up close.
 - Hi3D from the app is built and tested up to the sign-in link and the guards, but no real model has been made from the app yet. Hi3D's reply shapes are read by field name, so a renamed field shows "came back in a shape the app does not know" instead of failing silently.
 - One Hi3D account per app copy: whoever connects pays for every model made from it.

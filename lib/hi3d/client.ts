@@ -10,9 +10,19 @@ import { MAX_REFERENCES_BASE64, type Reference } from "./core";
 
 const KEY = "protodrop:hi3d-key";
 const PENDING = "protodrop:hi3d-pending";
+const KEY_SAVED = "protodrop:studio-key";
 
+/** The studio key: it unlocks Hi3D and the studio library. Saving it tells every card on the page to check again. */
 export const savedKey = () => (typeof localStorage === "undefined" ? "" : (localStorage.getItem(KEY) ?? ""));
-export const saveKey = (k: string) => (k ? localStorage.setItem(KEY, k.trim()) : localStorage.removeItem(KEY));
+export function saveKey(k: string) {
+  if (k.trim()) localStorage.setItem(KEY, k.trim());
+  else localStorage.removeItem(KEY);
+  window.dispatchEvent(new Event(KEY_SAVED));
+}
+export function onKeySaved(f: () => void): () => void {
+  window.addEventListener(KEY_SAVED, f);
+  return () => window.removeEventListener(KEY_SAVED, f);
+}
 
 export class Hi3dCallError extends Error {
   constructor(
