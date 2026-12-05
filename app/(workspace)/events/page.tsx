@@ -2,6 +2,7 @@
 
 import { TopBar } from "@/components/TopBar";
 import { EventCard, NewEventButton, NewEventCard } from "@/components/EventCards";
+import { TemplateList } from "@/components/Templates";
 import { useDB } from "@/lib/store";
 
 export default function EventsPage() {
@@ -24,6 +25,7 @@ export default function EventsPage() {
           ))}
           <NewEventCard />
         </div>
+        <TemplateList />
       </main>
     </>
   );

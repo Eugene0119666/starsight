@@ -36,6 +36,7 @@ import { Swatches, fmtDate } from "@/components/EventCards";
 import { PaletteEditor } from "@/components/PaletteEditor";
 import { ItemsStep } from "@/components/ItemsStep";
 import { RoomFromPhotos } from "@/components/RoomFromPhotos";
+import { SaveTemplateButton } from "@/components/Templates";
 import { Segmented } from "@/components/Segmented";
 import { AssetPicker, useUpload } from "@/components/AssetPicker";
 import type { VenueSceneHandle } from "@/components/VenueScene";
@@ -136,6 +137,7 @@ export default function EventWorkspace() {
             >
               <CopyPlus className="h-4 w-4" /> Duplicate
             </button>
+            <SaveTemplateButton ev={ev} items={db.items} />
             <span className="pill">{eventStatus(ev)}</span>
           </div>
         </div>

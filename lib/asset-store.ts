@@ -2,16 +2,34 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { assetIdFromHash, cleanName, isGlb, modelRefOf, nameFromFile, uploadKind, type Asset } from "./assets";
+import { onKeySaved } from "./hi3d/client";
 import { shrinkImage } from "./image";
+import { planSync, type LibraryAsset, type TemplateSummary } from "./library";
 import { sha256Hex } from "./sha256";
 
 /**
  * The asset library in this browser. Files live in IndexedDB, which holds far more than localStorage, so a 3D
- * model fits; built-in models come from public/models. Nothing leaves the browser except the models a published
- * proposal uses (see lib/share-client.ts). Clearing site data empties the library.
+ * model fits; built-in models come from public/models.
+ *
+ * With the studio key typed on the Assets page, the library is also kept on the app server (lib/library-client.ts):
+ * new files are uploaded in the background, files saved from another laptop are listed at once and downloaded the
+ * first time they are used, and renames and deletions reach the other laptops at their next load. Without the key,
+ * nothing leaves the browser except the models a published proposal uses (see lib/share-client.ts).
  */
 
 export class AssetError extends Error {}
+
+/** The studio library on the app server, as this browser sees it. */
+export interface CloudState {
+  /** off: no key on the server; key: this browser has not typed it; storage: the server lacks Neon or Blob. */
+  state: "idle" | "off" | "key" | "storage" | "syncing" | "synced" | "error";
+  message: string | null;
+  usedBytes: number;
+  maxBytes: number;
+  /** Uploads still to send. */
+  pending: number;
+  templates: TemplateSummary[];
+}
 
 export interface AssetLibrary {
   uploads: Asset[];
@@ -19,9 +37,11 @@ export interface AssetLibrary {
   ready: boolean;
   /** Set when this browser cannot keep files, for example some private windows. */
   error: string | null;
+  cloud: CloudState;
 }
 
-const EMPTY: AssetLibrary = { uploads: [], builtIn: [], ready: false, error: null };
+const NO_CLOUD: CloudState = { state: "idle", message: null, usedBytes: 0, maxBytes: 0, pending: 0, templates: [] };
+const EMPTY: AssetLibrary = { uploads: [], builtIn: [], ready: false, error: null, cloud: NO_CLOUD };
 let snap: AssetLibrary = EMPTY;
 const subs = new Set<() => void>();
 let loading: Promise<void> | null = null;
@@ -30,6 +50,7 @@ const emit = (next: Partial<AssetLibrary>) => {
   snap = { ...snap, ...next };
   subs.forEach((f) => f());
 };
+const emitCloud = (next: Partial<CloudState>) => emit({ cloud: { ...snap.cloud, ...next } });
 
 /* ───────── IndexedDB ───────── */
 
@@ -95,6 +116,7 @@ async function fetchBuiltIn(): Promise<Asset[]> {
 /** Load the library once (or again with force). */
 export function loadAssets(force = false): Promise<void> {
   if (loading && !force) return loading;
+  if (!loading) onKeySaved(() => void syncLibrary());
   loading = (async () => {
     const builtIn = await fetchBuiltIn();
     try {
@@ -102,7 +124,9 @@ export function loadAssets(force = false): Promise<void> {
       emit({ uploads: uploads.sort((a, b) => b.createdAt - a.createdAt), builtIn, ready: true, error: null });
     } catch {
       emit({ builtIn, ready: true, error: "This browser cannot keep assets here (a private window, or storage is off)." });
+      return;
     }
+    void syncLibrary();
   })();
   return loading;
 }
@@ -126,12 +150,39 @@ export function useAssets(): AssetLibrary {
 /** The asset an item's model reference points at, if the library has it. */
 export const findModel = (lib: AssetLibrary, ref: string | null) => (ref ? [...lib.uploads, ...lib.builtIn].find((a) => a.kind === "model" && modelRefOf(a) === ref) : undefined);
 
-async function blobOf(id: string): Promise<Blob | null> {
+async function localBlob(id: string): Promise<Blob | null> {
   try {
     return ((await done((await store("blobs")).get(id))) as Blob | undefined) ?? null;
   } catch {
     return null;
   }
+}
+
+const downloads = new Map<string, Promise<Blob | null>>();
+
+/** The file, from this browser, else downloaded once from the studio library and kept here. */
+async function blobOf(id: string): Promise<Blob | null> {
+  const here = await localBlob(id);
+  if (here) return here;
+  if (!downloads.has(id)) {
+    const job = (async () => {
+      await loadAssets(); // starts the first sync on a page that has not shown the library yet
+      await syncing;
+      const remote = remoteAssets.get(id);
+      if (!remote) return null;
+      try {
+        const { library } = await import("./library-client");
+        const blob = await library.download(remote);
+        await done((await store("blobs", "readwrite")).put(blob, id));
+        return blob;
+      } catch {
+        return null;
+      }
+    })();
+    downloads.set(id, job);
+    void job.finally(() => downloads.delete(id));
+  }
+  return downloads.get(id)!;
 }
 
 /** A saved photo as a data URL, ready to copy into an item or event. */
@@ -256,6 +307,7 @@ export async function addFile(file: File): Promise<{ asset: Asset; dataUrl: stri
   // ask the browser not to clear the library when space runs low
   void navigator.storage?.persist?.().catch(() => {});
   emit({ uploads: [asset, ...snap.uploads] });
+  if (listInfo) queueUpload(asset.id);
   return { asset, dataUrl, existed: false };
 }
 
@@ -266,9 +318,11 @@ export async function renameAsset(id: string, name: string): Promise<void> {
   const next = { ...a, name: clean };
   await done((await store("meta", "readwrite")).put(next));
   emit({ uploads: snap.uploads.map((x) => (x.id === id ? next : x)) });
+  if (a.synced) await remote((lib) => lib.rename(id, clean));
 }
 
-export async function deleteAsset(id: string): Promise<void> {
+/** Remove it from this browser only. */
+async function dropLocal(id: string): Promise<void> {
   const t = (await db()).transaction(["meta", "blobs"], "readwrite");
   t.objectStore("meta").delete(id);
   t.objectStore("blobs").delete(id);
@@ -278,3 +332,107 @@ export async function deleteAsset(id: string): Promise<void> {
   objectUrls.delete(id);
   emit({ uploads: snap.uploads.filter((x) => x.id !== id) });
 }
+
+/** Remove it here and, when it was saved there, from the studio library (other laptops drop it at their next load). */
+export async function deleteAsset(id: string): Promise<void> {
+  const a = snap.uploads.find((x) => x.id === id);
+  await dropLocal(id);
+  if (a?.synced) {
+    await remote((lib) => lib.remove(id));
+    remoteAssets.delete(id);
+    emitCloud({ usedBytes: Math.max(0, snap.cloud.usedBytes - a.bytes) });
+  }
+}
+
+/* ───────── the studio library on the app server ───────── */
+
+/** Records of the files in the studio library, from the last sync. */
+const remoteAssets = new Map<string, LibraryAsset>();
+let listInfo: { mode: "cloud" | "local"; folder: string } | null = null;
+let syncing: Promise<void> = Promise.resolve();
+let uploads: Promise<void> = Promise.resolve();
+
+async function remote(f: (lib: typeof import("./library-client").library) => Promise<unknown>): Promise<void> {
+  if (!listInfo) return;
+  try {
+    const { library } = await import("./library-client");
+    await f(library);
+  } catch (e) {
+    emitCloud({ message: e instanceof Error ? e.message : "The studio library did not answer." });
+  }
+}
+
+/**
+ * Bring this browser and the studio library in step: list what the library holds, add records for files saved from
+ * another laptop (their files come when first used), drop files deleted elsewhere, take renames, and queue this
+ * browser's new files for upload. Runs on every load, and again after the studio key is typed.
+ */
+export function syncLibrary(): Promise<void> {
+  syncing = (async () => {
+    const { library, LibraryError } = await import("./library-client");
+    emitCloud({ state: "syncing", message: null });
+    let list;
+    try {
+      list = await library.list();
+    } catch (e) {
+      const code = e instanceof LibraryError ? e.code : "error";
+      listInfo = null;
+      remoteAssets.clear();
+      emitCloud({ state: code === "off" || code === "key" || code === "storage" ? code : "error", message: e instanceof Error ? e.message : null, templates: [] });
+      return;
+    }
+    listInfo = { mode: list.mode, folder: list.folder };
+    remoteAssets.clear();
+    list.assets.forEach((a) => remoteAssets.set(a.id, a));
+    const plan = planSync(snap.uploads, list.assets);
+    for (const id of plan.removed) await dropLocal(id).catch(() => {});
+
+    const added: Asset[] = plan.add.map((id) => {
+      const r = remoteAssets.get(id)!;
+      return { id: r.id, kind: r.kind, name: r.name, mime: r.mime, bytes: r.bytes, createdAt: r.createdAt, thumb: r.thumb, builtIn: false, synced: true };
+    });
+    const changed = new Map<string, Asset>();
+    for (const a of snap.uploads) {
+      const r = remoteAssets.get(a.id);
+      if (!r) continue;
+      if (!a.synced) changed.set(a.id, { ...a, synced: true }); // the same file was saved from another laptop
+      else if (r.name !== a.name) changed.set(a.id, { ...a, name: r.name }); // renamed there
+    }
+    if (added.length || changed.size) {
+      const t = (await db()).transaction("meta", "readwrite");
+      [...added, ...changed.values()].forEach((a) => t.objectStore("meta").put(a));
+      await committed(t);
+    }
+    emit({ uploads: [...added, ...snap.uploads.map((a) => changed.get(a.id) ?? a)].sort((a, b) => b.createdAt - a.createdAt) });
+    emitCloud({ state: "synced", message: null, usedBytes: list.usedBytes, maxBytes: list.maxBytes, templates: list.templates });
+    plan.upload.forEach(queueUpload);
+  })();
+  return syncing;
+}
+
+/** Upload one file to the studio library, one at a time in the background. */
+function queueUpload(id: string) {
+  emitCloud({ pending: snap.cloud.pending + 1 });
+  uploads = uploads.then(async () => {
+    try {
+      const a = snap.uploads.find((x) => x.id === id);
+      const blob = a && !a.synced && listInfo ? await localBlob(id) : null;
+      if (!a || !blob || !listInfo) return;
+      const { library, metaOf } = await import("./library-client");
+      const url = await library.upload(a, blob, listInfo);
+      remoteAssets.set(id, { ...metaOf(a), url });
+      const next = { ...a, synced: true };
+      await done((await store("meta", "readwrite")).put(next));
+      emit({ uploads: snap.uploads.map((x) => (x.id === id ? next : x)) });
+      emitCloud({ usedBytes: snap.cloud.usedBytes + a.bytes, message: null });
+    } catch (e) {
+      emitCloud({ message: e instanceof Error ? e.message : "An upload to the studio library failed." });
+    } finally {
+      emitCloud({ pending: Math.max(0, snap.cloud.pending - 1) });
+    }
+  });
+}
+
+/** The template list after a template is saved or deleted here. */
+export const setTemplates = (templates: TemplateSummary[]) => emitCloud({ templates });
+export const currentTemplates = () => snap.cloud.templates;
