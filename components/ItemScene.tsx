@@ -11,6 +11,7 @@ import { asArray, loadModel } from "@/lib/glb";
 import { modelSize, type ModelSize } from "@/lib/model-size";
 import type { Item, Placement, Space } from "@/lib/types";
 import { TABLE_SET_ID, seatsPerSet, tablePlacements, tableSetItem } from "@/lib/table-sets";
+import { shapesFor } from "@/lib/overlap";
 import type { Layout } from "@/lib/types";
 import { defaultPlatform, planAisle } from "@/lib/platform-seating";
 import { kitOf } from "@/lib/venue-kit";
@@ -66,6 +67,8 @@ export interface ItemSceneProps {
    * footprint still shows when its item is selected or does not fit.
    */
   guides?: boolean;
+  /** Placements drawn red even though they fit the room, e.g. because they overlap another item (lib/overlap). */
+  flagged?: ReadonlySet<string>;
   /**
    * Fixed camera (scene metres) used instead of the default view, e.g. the Overview's example hall. maxPolarDeg keeps
    * it above the room, azimuthDeg keeps it on one side (degrees round the target, 0 = from the guests' end).
@@ -700,7 +703,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       n.tint = p.tint;
       applyTint(n);
       n.plainMat?.color.set(p.tint ?? it.colours[0] ?? "#948e82");
-      const fits = checkFit(it, space, p).fits;
+      const fits = checkFit(it, space, p).fits && !props.flagged?.has(p.id);
       const sel = p.id === selectedId;
       n.outline.visible = sel || !fits;
       n.warn.visible = !fits;
@@ -716,7 +719,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       c.nodes.delete(id);
     }
     c.invalidate();
-  }, [placements, items, selectedId, spaceKey, venueFit]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [placements, items, selectedId, spaceKey, venueFit, props.flagged]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /* venue model: outline the active area, and look at it when the planner picks another one */
   const lastArea = useRef<string | null>(null);
@@ -767,7 +770,12 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       }
       if (seatLayout.tables) {
         const item = tableSetItem(seatLayout.tables.tableShape);
-        const placements = tablePlacements(seatLayout.tables, seatLayout.guests, area, item);
+        // the same flow as the Layout step: sets stand around the décor on this area
+        const { placements: placed, items: known } = propsRef.current;
+        const byId = new Map(known.map((i) => [i.id, i]));
+        const keyOf = (p: Placement) => (venueFit ? areaFor(venueFit.areas, p.area)?.key : null) ?? p.area ?? area.key;
+        const decor = shapesFor(placed.map((p) => ({ ...p, area: keyOf(p) })), byId).filter((d) => d.area === area.key);
+        const placements = tablePlacements(seatLayout.tables, seatLayout.guests, area, item, decor);
         const material = new THREE.MeshStandardMaterial({ color: "#e2d4bb", roughness: 0.85 });
         for (const set of placements) {
           const group = standIn(item, material);
@@ -779,7 +787,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       }
     }
     c.invalidate();
-  }, [activeArea, seatLayout, space, venueFit]);
+  }, [activeArea, seatLayout, space, venueFit, placements, items]);
 
   const act = (fn?: (id: string) => void) => () => selectedId && fn?.(selectedId);
   return (
