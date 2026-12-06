@@ -284,3 +284,13 @@ describe("ballroom pieces and objects", () => {
     expect(p.objects).toEqual([]);
   });
 });
+
+describe("piecesSummary names the ceiling, floor and chandeliers", () => {
+  it("says coffered ceiling, carpet and chandeliers for a ballroom, roof trusses for a village hall", async () => {
+    const { piecesSummary } = await import("@/lib/vision-pieces");
+    const base = hallAnswer();
+    const ballroom = cleanPieces({ ...base, hall: { ...base.hall, pieces: { ...base.hall.pieces, ceiling: "coffered", floorFinish: "carpet", chandeliers: 6 } } })!;
+    expect(piecesSummary(ballroom)).toMatch(/^a hall with coffered ceiling, carpet, 6 chandeliers, stage with curtains/);
+    expect(piecesSummary(cleanPieces(base)!)).toMatch(/^a hall with roof trusses, stage with curtains/);
+  });
+});

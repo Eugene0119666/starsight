@@ -35,16 +35,20 @@ const MATCH: Record<Exclude<SeenObject["kind"], "round-tables" | "long-tables" |
   "lounge-seating": { categories: [], words: /rattan|sofa|lounge|tea table/i },
 };
 
-export function matchItem(kind: SeenObject["kind"], catalogue: Item[]): Item | null {
+/** Words of four letters or more, singular, for comparing what was seen with catalogue names. */
+const wordsOf = (s: string) => new Set(s.toLowerCase().split(/[^a-z]+/).filter((w) => w.length >= 4).map((w) => w.replace(/s$/, "")));
+
+export function matchItem(kind: SeenObject["kind"], catalogue: Item[], seenName = ""): Item | null {
   if (kind === "round-tables" || kind === "long-tables" || kind === "other") return null;
   const m = MATCH[kind];
   const usable = catalogue.filter((i) => i.status === "approved" && i.category !== "Template" && !i.category.endsWith("table set"));
-  return (
-    (m.words ? usable.find((i) => m.categories.includes(i.category.toLowerCase()) && m.words!.test(i.name)) : undefined) ??
-    usable.find((i) => m.categories.includes(i.category.toLowerCase())) ??
-    (m.words ? usable.find((i) => m.words!.test(i.name)) : undefined) ??
-    null
-  );
+  const inCategory = (i: Item) => m.categories.includes(i.category.toLowerCase());
+  const named = (i: Item) => (m.words ? m.words.test(i.name) : false);
+  const candidates = [usable.filter((i) => inCategory(i) && named(i)), usable.filter(inCategory), usable.filter(named)].find((c) => c.length) ?? [];
+  // among the candidates, the one whose name shares most words with what was seen ("floral arch" over a balloon arch)
+  const seen = wordsOf(seenName);
+  const score = (i: Item) => [...wordsOf(i.name)].filter((w) => seen.has(w)).length;
+  return candidates.reduce<Item | null>((best, i) => (!best || score(i) > score(best) ? i : best), null);
 }
 
 /** Where object k of n goes for a "where", before the overlap check moves it clear. Room centred on 0, back at +depth/2. */
@@ -93,7 +97,7 @@ export function objectsToPlacements(seen: SeenObject[], catalogue: Item[], space
       continue;
     }
     if (o.where === "aisle") layout.aisle = true;
-    const it = matchItem(o.kind, catalogue);
+    const it = matchItem(o.kind, catalogue, o.name);
     if (!it) {
       missing.push(o.count > 1 ? `${o.name} × ${o.count}` : o.name);
       continue;

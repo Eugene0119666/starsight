@@ -21,7 +21,7 @@ import { totals } from "@/lib/budget";
 import { styleOf } from "@/lib/styles";
 import { GLBItemForm } from "@/components/GLBItemForm";
 import { createItem } from "@/lib/store";
-import { tablePlacements, tableRoom, tableSetItem } from "@/lib/table-sets";
+import { seatsPerSet, tablePlacements, tableRoom, tableSetItem } from "@/lib/table-sets";
 import { kitOf } from "@/lib/venue-kit";
 import { areaCentre, areaFor, clampToArea, venueModelOf, type Area, type VenueFit } from "@/lib/venue-model";
 
@@ -206,6 +206,15 @@ export function ItemsStep({
     patch(p.id, { rotationDeg: r, ...(it ? placeOn(it, areaOf(p), { ...p, rotationDeg: r }) : {}) });
   };
   const remove = (id: string) => setPlacements(ev.placements.filter((x) => x.id !== id));
+  /** One table set fewer: the guest count drops by one set's seats and the other sets keep their spots. */
+  const removeTable = (id: string) => {
+    const i = tables.findIndex((t) => t.id === id);
+    if (i < 0) return;
+    const seats = seatsPerSet(ev.layout.tableShape);
+    const rest = tables.filter((_, k) => k !== i).map(({ xCm, zCm, rotationDeg }) => ({ xCm, zCm, rotationDeg }));
+    update({ guests: Math.max(0, (tables.length - 1) * seats), layout: { ...ev.layout, tablePlacements: rest } });
+    setSelected(null);
+  };
   /** Put the selected item on the area picked in "Place on", in its middle. */
   const moveHere = () => {
     const p = ev.placements.find((x) => x.id === selected);
@@ -321,7 +330,7 @@ export function ItemsStep({
               seating={{ guests: ev.guests, aisle: ev.layout.aisle }}
               onRotate={rotatePlacement}
               onDuplicate={selectedTable ? undefined : byPlacement(duplicate)}
-              onRemove={selectedTable ? undefined : remove}
+              onRemove={(id) => (tables.some((t) => t.id === id) ? removeTable(id) : remove(id))}
               flagged={overlapping}
             />
             <SelectedTag ev={ev} byId={byId} selected={selected} areaLabel={fit ? (p: Placement) => areaFor(fit.areas, p.area)?.label ?? null : null} />
