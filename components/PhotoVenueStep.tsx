@@ -9,7 +9,8 @@ import { SceneFromPhotos, type VisionMode } from "@/components/SceneFromPhotos";
 import Link from "next/link";
 import type { Item, Layout, Placement, Space } from "@/lib/types";
 import { kitOf, piecesSpace } from "@/lib/venue-kit";
-import { objectsToPlacements, PHOTO_PREFIX, type ObjectsResult } from "@/lib/venue-objects";
+import { DRAWN_NOTE, drawnItemFields, objectsToPlacements, PHOTO_PREFIX, type ObjectsResult } from "@/lib/venue-objects";
+import { createItem } from "@/lib/store";
 import { venueModelOf } from "@/lib/venue-model";
 
 const Preview = dynamic(() => import("@/components/ItemScene"), { ssr: false });
@@ -80,7 +81,7 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, items, 
   const valid = (s: Sizes) => sizeProblem(s) === null;
   const cm = (s: Sizes) => ({ widthCm: Math.round(Number(s.widthCm) * 100), depthCm: Math.round(Number(s.depthCm) * 100), heightCm: Math.round(Number(s.heightCm) * 100) });
   const complete = valid(sizes);
-  const [seenNote, setSeenNote] = useState<Pick<ObjectsResult, "added" | "missing" | "tablesSeen"> | null>(null);
+  const [seenNote, setSeenNote] = useState<Pick<ObjectsResult, "added" | "missing" | "drawn" | "tablesSeen"> | null>(null);
   const fromPhotos = placements.filter((p) => p.id.startsWith(PHOTO_PREFIX));
   const typed: Space = complete ? { ...space, kind: "room", ...cm(sizes) } : space;
 
@@ -128,14 +129,24 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, items, 
           // A change in words keeps the décor the planner already moved, unless the read saw different décor.
           const seen = p.objects ?? [];
           if (JSON.stringify(seen) === JSON.stringify(space.pieces?.objects ?? [])) return;
-          const r = objectsToPlacements(seen, items, next);
+          // what the catalogue lacks is drawn as a stand-in item, reusing the one drawn on an earlier read
+          const made = new Map<string, Item>();
+          const draw = (name: string) => {
+            const fields = drawnItemFields(name);
+            const key = fields.name.toLowerCase();
+            const known = made.get(key) ?? items.find((i) => i.note === DRAWN_NOTE && i.name.toLowerCase() === key);
+            const it = known ?? createItem(fields);
+            made.set(key, it);
+            return it;
+          };
+          const r = objectsToPlacements(seen, items, next, draw);
           onObjects(r);
           setSeenNote(seen.length ? r : null);
         }}
         onBuilt={(ref) => {
           onBuilt({ kind: "room", ...cm(sizes), kit: null, pieces: null, venueModel: ref });
           // The shapes venue draws the décor itself, so items from an earlier read would stand twice.
-          if (fromPhotos.length) onObjects({ placements: [], layout: {}, added: [], missing: [], tablesSeen: 0 });
+          if (fromPhotos.length) onObjects({ placements: [], layout: {}, added: [], missing: [], drawn: [], tablesSeen: 0 });
           setSeenNote(null);
         }}
       />
@@ -144,10 +155,16 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, items, 
           <Preview space={space} placements={fromPhotos} items={items} seating={{ guests, aisle: layout.aisle, tables: layout }} />
         </div>
       )}
-      {seenNote && (seenNote.added.length > 0 || seenNote.missing.length > 0 || seenNote.tablesSeen > 0) && (
+      {seenNote && (seenNote.added.length > 0 || seenNote.missing.length > 0 || seenNote.drawn.length > 0 || seenNote.tablesSeen > 0) && (
         <div className="mt-3 rounded-xl border border-line bg-canvas px-4 py-3 text-sm" role="status">
           {seenNote.added.length > 0 && <p><span className="font-semibold">Added to Layout from the photos:</span> {seenNote.added.join(", ")}. Move or remove them in Layout; they count in the quote.</p>}
           {seenNote.tablesSeen > 0 && <p className={seenNote.added.length ? "mt-1" : ""}>About {seenNote.tablesSeen} tables in the photos. Table sets follow the guest count in Layout.</p>}
+          {seenNote.drawn.length > 0 && (
+            <p className="mt-1">
+              <span className="font-semibold">Drawn as plain shapes (not in your catalogue yet):</span> {seenNote.drawn.join(", ")}. They are in
+              Assets at RM 0. <Link href="/assets/new" className="font-semibold text-forest underline">Make the real ones from photos</Link> and add the vendor&apos;s price.
+            </p>
+          )}
           {seenNote.missing.length > 0 && (
             <p className="mt-1 text-muted">
               Not in your catalogue yet: {seenNote.missing.join(", ")}. <Link href="/assets/new" className="font-semibold text-forest underline">Make it from photos</Link>
