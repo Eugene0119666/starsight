@@ -5,7 +5,7 @@ import { GET as adminListUsers } from "@/app/api/admin/users/route";
 import { SESSION_COOKIE_NAME, createSession } from "@/lib/auth/session";
 import { UserAccessError, getUserPlan, setUserPlan, upsertGoogleUser } from "@/lib/auth/users";
 import { getCreditSummary, grantSignupCredits } from "@/lib/credits/server";
-import { SIGNUP_CREDITS, planOf } from "@/lib/billing";
+import { CREDIT_PACKS, PLANS, SIGNUP_CREDITS, planOf, ringgit } from "@/lib/billing";
 import { readLocalState, resetLocalStateForTests } from "@/lib/server/local-state";
 
 const put = (id: string, cookie: string, body: unknown) =>
@@ -73,5 +73,14 @@ describe("plans: Free at sign-up, admin changes the plan", () => {
     const users = (await list.json()).users as { id: string; plan: string }[];
     expect(users.find((u) => u.id === planner.id)?.plan).toBe("max");
     expect(users.find((u) => u.id === admin.id)?.plan).toBe("free");
+  });
+});
+
+describe("prices in RM", () => {
+  it("formats whole and sen prices", () => {
+    expect(ringgit(1669)).toBe("RM 1,669");
+    expect(ringgit(12.9)).toBe("RM 12.90");
+    expect(PLANS.map((p) => p.price)).toEqual([0, 249, 669, 1669]);
+    expect(CREDIT_PACKS.map((p) => ringgit(p.price))).toEqual(["RM 12.90", "RM 57.90", "RM 103.90"]);
   });
 });
