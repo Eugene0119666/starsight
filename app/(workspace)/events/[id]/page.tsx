@@ -417,7 +417,7 @@ function SharePanel({ ev, items, update, total, sync }: { ev: WeddingEvent; item
   };
 
   return (
-    <Panel title="Share with the client" sub="A private page with the 3D layout, the items and your captured views. The couple can switch colour themes, then approve or ask for changes.">
+    <Panel title="Share with the client" sub="A private page with the 3D layout, the items and your captured views. Your customer can switch colour themes, then approve or ask for changes.">
       <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
         <div>
           <label className="label" htmlFor="slug">

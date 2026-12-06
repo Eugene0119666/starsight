@@ -24,7 +24,7 @@ export interface Template {
   items: Item[];
 }
 
-/** The parts of an event a template keeps. The client's own details (couple, date, budget, notes, link) are left out. */
+/** The parts of an event a template keeps. The client's own details (customer name, date, budget, notes, link) are left out. */
 export type TemplateEvent = Pick<
   WeddingEvent,
   "venueType" | "venueName" | "guests" | "style" | "palette" | "concept" | "layout" | "lines" | "space" | "placements" | "deliverySen" | "themes"
