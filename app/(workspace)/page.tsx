@@ -26,7 +26,7 @@ export default function OverviewPage() {
         <section className="grid overflow-hidden rounded-3xl border border-line bg-card lg:grid-cols-[0.85fr_1.15fr]">
           <div className="flex flex-col justify-center px-6 py-9 sm:px-10 sm:py-12">
             <h1 className="max-w-xl font-serif text-[clamp(2.65rem,5vw,4.65rem)] leading-[.99] tracking-tight">
-              Plan your wedding<br className="hidden sm:block" /> venue in 3D
+              Plan your event<br className="hidden sm:block" /> venue in 3D
             </h1>
             <p className="mt-5 max-w-md text-sm leading-relaxed text-muted sm:text-base">
               Start with a venue photo. Arrange tables and decor in a 3D room, then turn your layout into a quote.

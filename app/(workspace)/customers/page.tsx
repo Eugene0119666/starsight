@@ -54,9 +54,9 @@ export default function CustomersPage() {
                     </td>
                     <td className="px-5 py-3 text-muted">{fmtDate(e.date)}</td>
                     <td className="px-5 py-3 text-right tabular-nums">{rm(e.budget)}</td>
-                    <td className="px-5 py-3 text-right tabular-nums">{e.lines.length ? rm(t.total) : <span className="text-muted">Not started</span>}</td>
+                    <td className="px-5 py-3 text-right tabular-nums">{t.total > 0 ? rm(t.total) : <span className="text-muted">Not started</span>}</td>
                     <td className="px-5 py-3">
-                      {pct === null || !e.lines.length ? (
+                      {pct === null || t.total <= 0 ? (
                         <span className="text-muted">—</span>
                       ) : (
                         <div className="flex items-center gap-2">

@@ -158,8 +158,8 @@ export function SceneFromPhotos({
           </div>
           <p className="text-muted">
             {mode === "pieces"
-              ? `Add a photo (up to four). StarSight AI looks at it and picks the venue's pieces: stage, curtains, windows, roof trusses, court lines, lights, or for a garden the flower beds, shrubs, trees and path, with their colours. Each piece is then drawn in detail at the measured ${sp.widthCm} × ${sp.depthCm} × ${sp.heightCm} cm.`
-              : `Add up to four photos. StarSight AI reads them and builds the venue from simple 3D shapes at the measured ${sp.widthCm} × ${sp.depthCm} × ${sp.heightCm} cm, which is saved to Assets as a model.`}{" "}
+              ? `Add a photo (up to four). StarSight AI looks at it and picks the venue's pieces: stage, curtains, windows, roof trusses, court lines, lights, or for a garden the flower beds, shrubs, trees and path, with their colours. Each piece is then drawn in detail at the measured ${sp.depthCm / 100} × ${sp.widthCm / 100} × ${sp.heightCm / 100} m (length × width × height).`
+              : `Add up to four photos. StarSight AI reads them and builds the venue from simple 3D shapes at the measured ${sp.depthCm / 100} × ${sp.widthCm / 100} × ${sp.heightCm / 100} m (length × width × height), which is saved to Assets as a model.`}{" "}
             Your photos are sent to our AI provider for this one read, as the <Link href="/privacy" className="underline hover:text-ink">Privacy policy</Link> describes.
           </p>
         </div>
