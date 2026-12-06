@@ -5,7 +5,8 @@ import type { Item, Layout, Placement, Space } from "./types";
 /**
  * The décor a venue read saw in the photos, turned into real catalogue items on the floor, so the planner can move them
  * and they count in the quote. Code places them (the read only says what, how many and where); anything the catalogue
- * has no match for is listed so the planner can make it from photos. Table sets come from the guest count as always:
+ * has no match for is drawn as a plain stand-in item at a rough size (when a resolver is given), so the room still
+ * looks like the photos; the planner can make the real model from photos later. Table sets come from the guest count as always:
  * the read only sets their shape and the aisle.
  */
 
@@ -16,8 +17,10 @@ export interface ObjectsResult {
   layout: Partial<Pick<Layout, "tableShape" | "aisle">>;
   /** Plain lines for the planner: what was added. */
   added: string[];
-  /** Things seen that the catalogue has no match for. */
+  /** Things seen that the catalogue has no match for and that were not drawn. */
   missing: string[];
+  /** Things seen that the catalogue has no match for, drawn as stand-in items. */
+  drawn: string[];
   /** Tables seen in the photos, for a note beside the guest count. */
   tablesSeen: number;
 }
@@ -78,11 +81,46 @@ function spot(where: SeenObject["where"], k: number, n: number, it: Item, space:
   }
 }
 
+/** Note on a stand-in item drawn from the venue photos; also how such items are found again on the next read. */
+export const DRAWN_NOTE = "Drawn from the venue photos: a stand-in shape at a rough size. Make it from photos and add the vendor's price.";
+
+/** Rough real sizes (cm) for things a venue read names that catalogues often lack; round ones are drawn as cylinders. */
+const ROUGH: { words: RegExp; w: number; d: number; h: number; round?: boolean }[] = [
+  { words: /champagne|tower/i, w: 90, d: 90, h: 160, round: true },
+  { words: /podium|lectern|rostrum/i, w: 60, d: 50, h: 120 },
+  { words: /pillar|column|pedestal|plinth/i, w: 50, d: 50, h: 200, round: true },
+  { words: /vase|urn|lantern|candle/i, w: 40, d: 40, h: 80, round: true },
+  { words: /screen|projector|led wall|tv/i, w: 300, d: 30, h: 220 },
+  { words: /dance floor/i, w: 500, d: 500, h: 3 },
+  { words: /photo ?booth|booth/i, w: 250, d: 250, h: 230 },
+  { words: /bar|counter|buffet/i, w: 300, d: 80, h: 110 },
+  { words: /piano/i, w: 150, d: 150, h: 100 },
+  { words: /table/i, w: 180, d: 75, h: 76 },
+  { words: /swing|gazebo|pergola|canopy/i, w: 300, d: 300, h: 260 },
+  { words: /plant|tree|topiary|shrub/i, w: 60, d: 60, h: 150, round: true },
+];
+
+/** A stand-in catalogue item for something the venue read saw that the catalogue lacks, sized roughly by its name. */
+export function drawnItemFields(name: string): Omit<Item, "id" | "createdAt" | "reviewedAt" | "status"> {
+  const r = ROUGH.find((x) => x.words.test(name)) ?? { w: 80, d: 80, h: 120, round: false };
+  const clean = name.trim().replace(/\s+/g, " ").slice(0, 60) || "Décor from photos";
+  return {
+    name: clean.charAt(0).toUpperCase() + clean.slice(1), vendor: "", category: r.round ? "Table decor" : "Other",
+    widthCm: r.w, depthCm: r.d, heightCm: r.h, priceSen: 0, priceUnit: "rent", colours: ["#d8d2c4"],
+    photo: null, modelUrl: null, note: DRAWN_NOTE,
+  };
+}
+
 /** Turns what the read saw into placements (at most 8 of one kind), a layout hint and the lists for the planner. */
-export function objectsToPlacements(seen: SeenObject[], catalogue: Item[], space: Space): ObjectsResult {
+export function objectsToPlacements(
+  seen: SeenObject[], catalogue: Item[], space: Space,
+  /** Gives the stand-in item for something the catalogue lacks (finding the one drawn last time, or making one). */
+  draw?: (name: string) => Item,
+): ObjectsResult {
   const placements: Placement[] = [];
   const added: string[] = [];
   const missing: string[] = [];
+  const drawn: string[] = [];
   const layout: ObjectsResult["layout"] = {};
   let tablesSeen = 0;
   const shapes: Shape[] = [];
@@ -97,7 +135,8 @@ export function objectsToPlacements(seen: SeenObject[], catalogue: Item[], space
       continue;
     }
     if (o.where === "aisle") layout.aisle = true;
-    const it = matchItem(o.kind, catalogue, o.name);
+    const match = matchItem(o.kind, catalogue, o.name);
+    const it = match ?? draw?.(o.name) ?? null;
     if (!it) {
       missing.push(o.count > 1 ? `${o.name} × ${o.count}` : o.name);
       continue;
@@ -121,7 +160,9 @@ export function objectsToPlacements(seen: SeenObject[], catalogue: Item[], space
       placements.push({ id: shape.id, itemId: it.id, qty: 1, xCm: pos.xCm, zCm: pos.zCm, rotationDeg: s.rotationDeg, tint: null });
       placed++;
     }
-    if (placed) added.push(`${it.name}${placed > 1 ? ` × ${placed}` : ""} (for “${o.name}”)`);
+    if (placed && match) added.push(`${it.name}${placed > 1 ? ` × ${placed}` : ""} (for “${o.name}”)`);
+    else if (placed) drawn.push(`${it.name}${placed > 1 ? ` × ${placed}` : ""}`);
+    else if (!match) missing.push(o.name);
   }
-  return { placements, layout, added, missing, tablesSeen };
+  return { placements, layout, added, missing, drawn, tablesSeen };
 }

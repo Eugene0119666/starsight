@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { depth, type Shape } from "@/lib/overlap";
 import { seedItems } from "@/lib/seed";
 import type { SeenObject } from "@/lib/venue-kit";
-import { matchItem, objectsToPlacements, PHOTO_PREFIX } from "@/lib/venue-objects";
+import { DRAWN_NOTE, drawnItemFields, matchItem, objectsToPlacements, PHOTO_PREFIX } from "@/lib/venue-objects";
 import type { Item, Space } from "@/lib/types";
 
 const items = seedItems();
@@ -78,5 +78,42 @@ describe("objectsToPlacements", () => {
     const t = objectsToPlacements([{ kind: "arch", name: "arch", count: 1, where: "back" }], items, tiny);
     expect(t.placements).toEqual([]);
     expect(t.added).toEqual([]);
+  });
+});
+
+describe("drawing décor the catalogue lacks", () => {
+  const items = seedItems();
+  const room: Space = { kind: "room", widthCm: 1800, depthCm: 3000, heightCm: 600, kit: null, pieces: null, venueModel: null } as Space;
+  const seen: SeenObject[] = [
+    { kind: "other", name: "Champagne tower", count: 1, where: "front" },
+    { kind: "other", name: "acrylic podium", count: 1, where: "back" },
+    { kind: "other", name: "Champagne tower", count: 1, where: "left" },
+  ];
+
+  it("sizes stand-ins roughly by name and marks them as drawn", () => {
+    const tower = drawnItemFields("Champagne tower");
+    expect(tower).toMatchObject({ name: "Champagne tower", category: "Table decor", widthCm: 90, heightCm: 160, priceSen: 0, note: DRAWN_NOTE });
+    expect(drawnItemFields("acrylic podium")).toMatchObject({ name: "Acrylic podium", category: "Other", widthCm: 60, heightCm: 120 });
+    expect(drawnItemFields("mystery thing")).toMatchObject({ widthCm: 80, depthCm: 80, heightCm: 120 });
+  });
+
+  it("places a drawn item for each unmatched thing, reusing one item per name", () => {
+    const made: Item[] = [];
+    const draw = (name: string) => {
+      const f = drawnItemFields(name);
+      const found = made.find((m) => m.name === f.name);
+      if (found) return found;
+      const it = { ...f, id: `drawn-${made.length}`, status: "approved", createdAt: 0, reviewedAt: null } as Item;
+      made.push(it);
+      return it;
+    };
+    const r = objectsToPlacements(seen, items, room, draw);
+    expect(made.map((m) => m.name)).toEqual(["Champagne tower", "Acrylic podium"]);
+    expect(r.placements.filter((p) => p.itemId.startsWith("drawn-"))).toHaveLength(3);
+    expect(r.drawn).toEqual(["Champagne tower", "Acrylic podium", "Champagne tower"]);
+    expect(r.missing).toEqual([]);
+    const without = objectsToPlacements(seen, items, room);
+    expect(without.missing).toHaveLength(3);
+    expect(without.drawn).toEqual([]);
   });
 });
