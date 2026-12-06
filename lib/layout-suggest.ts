@@ -117,7 +117,7 @@ export function readSuggestRequest(raw: unknown): { ok: true; req: SuggestReques
 export const LayoutOptionsSchema = z.object({
   options: z.array(z.object({
     title: z.string().describe('Two or three words naming the look, e.g. "Classic emerald"'),
-    idea: z.string().describe("One sentence on the idea, for the planner to read to the couple"),
+    idea: z.string().describe("One sentence on the idea, for the planner to read to the customer"),
     items: z.array(z.object({
       itemId: z.string().describe("The id of a catalogue item, exactly as given"),
       qty: z.number().describe("How many at this spot, 1 to 20 (e.g. 10 lanterns hung over one area)"),
@@ -132,7 +132,7 @@ export const LayoutOptionsSchema = z.object({
 export type LayoutOptionsAnswer = z.infer<typeof LayoutOptionsSchema>;
 
 export const SUGGEST_SYSTEM = `You are an experienced Malaysian wedding decorator helping an event planner dress a venue.
-You get the couple's brief, one area of the venue in centimetres, what already stands there (table sets, the aisle, decor) and the planner's catalogue.
+You get the customer's brief, one area of the venue in centimetres, what already stands there (table sets, the aisle, decor) and the planner's catalogue.
 Answer exactly 3 clearly different options. Each option places 3 to 10 catalogue items.
 
 Rules:
@@ -148,7 +148,7 @@ Rules:
 /** The user message: the brief, the area, what stands there and the catalogue, as compact JSON. */
 export function suggestUserText(req: SuggestRequest, previousTitles: string[] = []): string {
   return JSON.stringify({
-    brief: req.brief,
+    brief: (({ couple, ...rest }) => ({ customer: couple, ...rest }))(req.brief),
     area: req.area,
     alreadyStanding: req.blocked.map((b) => ({ name: b.name, shape: b.kind, xCm: Math.round(b.xCm), zCm: Math.round(b.zCm), widthCm: Math.round(b.w), depthCm: Math.round(b.d) })),
     catalogue: req.catalogue.map((c) => ({ id: c.id, name: c.name, category: c.category, widthCm: c.widthCm, depthCm: c.depthCm, heightCm: c.heightCm, priceSen: c.priceSen, colours: c.colours })),

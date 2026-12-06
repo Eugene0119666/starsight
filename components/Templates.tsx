@@ -45,7 +45,7 @@ export function SaveTemplateButton({ ev, items }: { ev: WeddingEvent; items: Ite
             </button>
           </div>
           <p className="mt-1 text-xs text-muted">
-            Keeps the space, layout, colours, budget lines and the {new Set(ev.placements.map((p) => p.itemId)).size} items placed. Leaves out the couple, date, budget, notes and link.
+            Keeps the space, layout, colours, budget lines and the {new Set(ev.placements.map((p) => p.itemId)).size} items placed. Leaves out the customer name, date, budget, notes and link.
           </p>
           <form
             className="mt-2 space-y-2"

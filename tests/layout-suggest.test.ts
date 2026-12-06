@@ -30,6 +30,8 @@ describe("suggest layouts: request", () => {
     expect(text.catalogue.map((c: { id: string }) => c.id)).toEqual(["arch", "stand", "lantern", "tower"]);
     expect(text.alreadyStanding[0].name).toBe("Table set 1");
     expect(text.avoidTheseOptionsAlreadyShown).toEqual(["Classic emerald"]);
+    expect(text.brief.customer).toBe("Nurul & Hakim");
+    expect(text.brief.couple).toBeUndefined();
   });
 });
 

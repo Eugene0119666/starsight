@@ -38,7 +38,7 @@ export function ClientBrief({ event, update }: { event: WeddingEvent; update: (p
         </div>
       )}
       <div className="grid gap-4 sm:grid-cols-2">
-        <label><span className="label">Couple</span><input className="field" value={event.couple} onChange={(e) => update({ couple: e.target.value })} /></label>
+        <label><span className="label">Customer name</span><input className="field" value={event.couple} onChange={(e) => update({ couple: e.target.value })} /></label>
         <label><span className="label">Wedding date</span><input className="field" type="date" value={event.date} onChange={(e) => update({ date: e.target.value })} /></label>
         <label><span className="label">Venue name</span><input className="field" value={event.venueName} onChange={(e) => update({ venueName: e.target.value })} /></label>
         <label><span className="label">Client budget (MYR)</span><input className="field" type="number" min={0} step=".01" value={event.budget ?? ""} onChange={(e) => update({ budget: e.target.value === "" ? null : Math.max(0, Number(e.target.value)) })} /></label>
