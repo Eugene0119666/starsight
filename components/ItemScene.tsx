@@ -36,6 +36,8 @@ export type CameraView = "front" | "eye" | "top" | "platform";
 
 export interface ItemSceneHandle {
   capture: () => string | null;
+  /** The current view at twice the screen size, as PNG (not stored; for Download HD). */
+  captureHD: () => string | null;
   view: (v: CameraView) => void;
 }
 
@@ -264,6 +266,22 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
       if (!context) return null;
       context.drawImage(source, 0, 0, frame.width, frame.height);
       return frame.toDataURL("image/jpeg", 0.78);
+    },
+    captureHD: () => {
+      const c = ctxRef.current;
+      if (!c) return null;
+      const r = c.renderer;
+      const ratio = r.getPixelRatio();
+      const cssWidth = r.domElement.clientWidth || r.domElement.width / ratio;
+      // twice the screen size, but never wider than 4096 px
+      r.setPixelRatio(Math.min(ratio * 2, 4096 / Math.max(1, cssWidth)));
+      try {
+        r.render(c.scene, c.camera);
+        return r.domElement.toDataURL("image/png");
+      } finally {
+        r.setPixelRatio(ratio);
+        r.render(c.scene, c.camera);
+      }
     },
     view: (v) => ctxRef.current?.setView(v),
   }));
