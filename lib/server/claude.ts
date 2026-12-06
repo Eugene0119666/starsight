@@ -12,7 +12,7 @@ export const noStore = { "Cache-Control": "no-store" };
 export const fail = (status: number, error: string, message: string) => NextResponse.json({ error, message }, { status, headers: noStore });
 
 export const claudeOn = () => Boolean(process.env.ANTHROPIC_API_KEY);
-export const CLAUDE_OFF = "Claude vision is off on this server. Add ANTHROPIC_API_KEY in the Vercel project's Environment Variables and redeploy.";
+export const CLAUDE_OFF = "AI reading is switched off on this server. Ask the site admin to turn it on.";
 
 type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 const EFFORTS: Effort[] = ["low", "medium", "high", "xhigh", "max"];
@@ -52,18 +52,24 @@ export async function takeDailyRead(): Promise<boolean> {
   await kvSet(key, String(used + 1));
   return true;
 }
-export const DAILY_LIMIT_MESSAGE = "Today's Claude vision reads are used up on this server. Try again tomorrow, or raise VISION_DAILY_LIMIT.";
+export const DAILY_LIMIT_MESSAGE = "Today's AI reads are used up on this server. Try again tomorrow.";
 
 /** The text of a reply, all text blocks joined. */
 export const textOf = (message: { content: { type: string; text?: string }[] }) => message.content.flatMap((b) => (b.type === "text" && b.text ? [b.text] : [])).join("");
 
 /** Claude's errors for the planner. Anything else is logged and answered as a server error. */
 export function claudeFail(e: unknown, where: string): Response {
-  if (e instanceof Anthropic.AuthenticationError) return fail(503, "key", "The server's ANTHROPIC_API_KEY was rejected. Check it in the Vercel project's Environment Variables.");
-  if (e instanceof Anthropic.PermissionDeniedError) return fail(503, "key", "The API key may not use this model. Check VISION_MODEL and the key's workspace.");
-  if (e instanceof Anthropic.RateLimitError) return fail(429, "rate_limited", "Claude is busy for this account right now. Try again in a minute.");
-  if (e instanceof Anthropic.BadRequestError) return fail(400, "bad_request", `Claude could not take this request: ${e.message}`);
-  if (e instanceof Anthropic.APIError) return fail(502, "upstream", `Claude answered with an error (${e.status ?? "no status"}). Try again.`);
+  // the planner gets a plain message; the exact cause goes to the server log for whoever runs the site
+  if (e instanceof Anthropic.AuthenticationError || e instanceof Anthropic.PermissionDeniedError) {
+    console.error(where, "AI key or model access was refused", e.status, e.message);
+    return fail(503, "key", "AI reading is not set up correctly on this server. Ask the site admin.");
+  }
+  if (e instanceof Anthropic.RateLimitError) return fail(429, "rate_limited", "The AI service is busy right now. Try again in a minute.");
+  if (e instanceof Anthropic.BadRequestError) {
+    console.error(where, "AI request refused", e.message);
+    return fail(400, "bad_request", "The AI service could not take this request. Try other or smaller photos.");
+  }
+  if (e instanceof Anthropic.APIError) return fail(502, "upstream", `The AI service answered with an error (${e.status ?? "no status"}). Try again.`);
   console.error(where, e);
   return fail(500, "server", "Something went wrong on the server.");
 }

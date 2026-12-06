@@ -69,7 +69,7 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, onBuilt
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-lg font-bold">Build your 3D venue</h2>
-          <p className="mt-1 text-sm text-muted">Front photo and dimensions are required. Claude vision reads the photos and the venue is drawn at your sizes.</p>
+          <p className="mt-1 text-sm text-muted">Front photo and dimensions are required. StarSight AI reads the photos and the venue is drawn at your sizes.</p>
         </div>
         {built && <span className="inline-flex items-center gap-1.5 rounded-lg bg-sage-tint px-2.5 py-1.5 text-xs font-semibold text-forest"><Check className="h-3.5 w-3.5" /> Venue ready</span>}
       </div>
@@ -83,7 +83,7 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, onBuilt
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <Segmented<VisionMode> value={mode} options={MODES} onChange={setMode} />
-        <span className="text-xs text-muted">{mode === "pieces" ? "Claude picks stage, curtains, windows, roof, lights and colours; the code draws them in detail." : "Claude builds the venue from simple 3D shapes, saved to Assets as a GLB."}</span>
+        <span className="text-xs text-muted">{mode === "pieces" ? "StarSight AI picks the stage, curtains, windows, roof, lights and colours, then draws them in detail." : "StarSight AI builds the venue from simple 3D shapes and saves it to Assets."}</span>
       </div>
       <SceneFromPhotos
         key={mode}
@@ -106,7 +106,7 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, onBuilt
       {kit && <p className="mt-2 text-xs text-muted">{kit.about} {kit.sizeNote}</p>}
       <details className="group mt-5 border-t border-line pt-4">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold text-ink">
-          Generate with Hi3D instead <ChevronDown className="h-4 w-4 text-muted transition group-open:rotate-180" />
+          Generate a full 3D model instead (uses credits) <ChevronDown className="h-4 w-4 text-muted transition group-open:rotate-180" />
         </summary>
         <div className="mt-3">
           {complete ? (

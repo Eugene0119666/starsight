@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Camera, CheckCircle2, PencilLine, RefreshCw, Sparkles, Trash2, X } from "lucide-react";
 import { AssetError, addFile } from "@/lib/asset-store";
@@ -108,7 +109,7 @@ export function SceneFromPhotos({
   /** A fresh read of the photos, or with `revise` the last answer sent back with the change request. */
   const build = async (revise = false) => {
     setBusy(true);
-    setNote({ ok: true, text: revise ? "Claude is changing the venue. This takes about half a minute to two minutes." : "Claude is reading the photos. This takes about half a minute to two minutes." });
+    setNote({ ok: true, text: revise ? "Changing the venue. This takes about half a minute to two minutes." : "Reading the photos. This takes about half a minute to two minutes." });
     try {
       const body = {
         photos: PHOTO_DIRECTIONS.filter((d) => photos[d.key]).map((d) => ({ direction: d.key, mediaType: "image/jpeg", data: photos[d.key]!.split(",")[1] ?? "" })),
@@ -119,21 +120,19 @@ export function SceneFromPhotos({
       const res = await fetch(mode === "pieces" ? "/api/vision/pieces" : "/api/vision/scene", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const json = (await res.json().catch(() => null)) as (Reply & { message?: string }) | null;
       if (!res.ok || !(mode === "pieces" ? json?.pieces : json?.plan)) throw new Error(json?.message ?? `The server answered ${res.status}.`);
-      const cost = json!.costUsd === null ? "" : `, about US$${json!.costUsd.toFixed(3)}`;
-      const by = `Read by ${json!.model}: ${json!.usage.input.toLocaleString()} tokens in, ${json!.usage.output.toLocaleString()} out${cost}.`;
       if (mode === "pieces") {
         const pieces = json!.pieces!;
         onPieces?.(pieces);
         setPiecesDraft({ last: pieces, version: version + 1 });
         if (revise) setChange("");
-        setNote({ ok: true, text: `${revise ? "Changed" : "Built"} as ${piecesSummary(pieces)}, ${pieces.widthCm} × ${pieces.depthCm} × ${pieces.heightCm} cm. ${by}` });
+        setNote({ ok: true, text: `${revise ? "Changed" : "Built"} as ${piecesSummary(pieces)}, ${pieces.widthCm} × ${pieces.depthCm} × ${pieces.heightCm} cm.` });
         return;
       }
       if (!json?.plan) return;
       const { buildSceneGlb } = await import("@/lib/vision-scene-3d");
       const glb = await buildSceneGlb(json.plan);
       const next = version + 1;
-      const tag = next > 1 ? `Venue (Claude vision) v${next}` : "Venue (Claude vision)";
+      const tag = next > 1 ? `Venue from photos v${next}` : "Venue from photos";
       const title = name.trim() ? shorten(`${tag}: ${name.trim()}`, 58) : tag;
       const { asset } = await addFile(new File([glb], `${title}.glb`, { type: "model/gltf-binary" }));
       onBuilt?.(modelRefOf(asset));
@@ -141,7 +140,7 @@ export function SceneFromPhotos({
       if (revise) setChange("");
       setNote({
         ok: true,
-        text: `${revise ? "Changed" : "Built"} from ${json.plan.parts.length} parts${json.dropped ? ` (${json.dropped} broken ${json.dropped === 1 ? "part" : "parts"} left out)` : ""} and saved to Assets as “${asset.name}”; earlier versions stay in Assets. ${by}`,
+        text: `${revise ? "Changed" : "Built"} from ${json.plan.parts.length} parts${json.dropped ? ` (${json.dropped} broken ${json.dropped === 1 ? "part" : "parts"} left out)` : ""} and saved to Assets as “${asset.name}”; earlier versions stay in Assets.`,
       });
     } catch (e) {
       setNote({ ok: false, text: e instanceof AssetError || e instanceof Error ? e.message : "The venue could not be built." });
@@ -155,17 +154,17 @@ export function SceneFromPhotos({
       <div className="flex items-start justify-between gap-2">
         <div>
           <div className="flex items-center gap-1.5 text-sm font-semibold">
-            <Sparkles className="h-4 w-4 text-sage" /> {mode === "pieces" ? "Draw the venue from a photo with Claude vision" : "Build the venue with Claude vision"}
+            <Sparkles className="h-4 w-4 text-sage" /> {mode === "pieces" ? "Draw the venue from a photo" : "Build the venue from photos"}
           </div>
           <p className="text-muted">
             {mode === "pieces"
-              ? `Add a photo (up to four). Claude looks at it and picks the venue's pieces: stage, curtains, windows, roof trusses, court lines, lights, or for a garden the flower beds, shrubs, trees and path, with their colours. The code then draws each piece in detail at the measured ${sp.widthCm} × ${sp.depthCm} × ${sp.heightCm} cm.`
-              : `Add up to four photos. Claude reads them and answers with the venue as simple 3D shapes at the measured ${sp.widthCm} × ${sp.depthCm} × ${sp.heightCm} cm, which is saved to Assets as a model.`}{" "}
-            The photos go to the server and to Anthropic&apos;s API for this one read; each read is a paid call on the server&apos;s key.
+              ? `Add a photo (up to four). StarSight AI looks at it and picks the venue's pieces: stage, curtains, windows, roof trusses, court lines, lights, or for a garden the flower beds, shrubs, trees and path, with their colours. Each piece is then drawn in detail at the measured ${sp.widthCm} × ${sp.depthCm} × ${sp.heightCm} cm.`
+              : `Add up to four photos. StarSight AI reads them and builds the venue from simple 3D shapes at the measured ${sp.widthCm} × ${sp.depthCm} × ${sp.heightCm} cm, which is saved to Assets as a model.`}{" "}
+            Your photos are sent to our AI provider for this one read, as the <Link href="/privacy" className="underline hover:text-ink">Privacy policy</Link> describes.
           </p>
         </div>
         {onClose && (
-          <button type="button" className="rounded-lg p-1 text-muted hover:text-ink" aria-label="Close Claude vision" onClick={onClose}>
+          <button type="button" className="rounded-lg p-1 text-muted hover:text-ink" aria-label="Close" onClick={onClose}>
             <X className="h-4 w-4" />
           </button>
         )}
@@ -200,7 +199,7 @@ export function SceneFromPhotos({
       </div>
 
       <label className="mt-3 block">
-        <span className="font-semibold">Notes for Claude (optional)</span>
+        <span className="font-semibold">Notes (optional)</span>
         <textarea
           className="mt-1 w-full rounded-lg border border-line bg-card p-2"
           rows={2}
@@ -215,8 +214,8 @@ export function SceneFromPhotos({
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <p className="text-muted">
           {mode === "pieces"
-            ? "Claude only chooses the pieces and colours; the code draws them. Sizes stay the ones you measured."
-            : "The shapes are simple boxes, cylinders and spheres, so the venue looks blocky, and it is Claude's reading of the photos, not a measurement."}
+            ? "The AI only chooses the pieces and colours. Sizes stay the ones you measured."
+            : "The shapes are simple boxes, cylinders and spheres, so the venue looks blocky, and it is an AI reading of the photos, not a measurement."}
         </p>
         <button type="button" className={`${last ? "btn-ghost" : "btn-primary"} ml-auto px-4 py-2 text-xs`} disabled={busy || !photos.front || Boolean(disabledReason)} onClick={() => build(false)}>
           {last ? <RefreshCw className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />} {busy ? "Reading…" : last ? "Read again" : count > 1 ? `Read ${count} photos` : "Read the photo"}
@@ -227,7 +226,7 @@ export function SceneFromPhotos({
         <div className="mt-3 rounded-lg border border-line bg-card p-2">
           <label className="block">
             <span className="font-semibold">Change this venue (v{version})</span>
-            <span className="block text-[11px] text-muted">Claude gets its last answer back with your request and keeps the rest as it was. &ldquo;Read again&rdquo; starts over from the photos instead.</span>
+            <span className="block text-[11px] text-muted">Your request is applied to the last result and the rest stays as it was. &ldquo;Read again&rdquo; starts over from the photos instead.</span>
             <textarea
               className="mt-1 w-full rounded-lg border border-line bg-canvas p-2"
               rows={2}

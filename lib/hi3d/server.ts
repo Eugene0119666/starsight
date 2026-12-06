@@ -349,17 +349,17 @@ let refreshing: Promise<string> | null = null;
 async function accessToken(): Promise<string> {
   const { state: s, needsReconnect } = await loadConnectionState();
   if (needsReconnect) {
-    throw new Hi3dError("The saved Hi3D connection could not be decrypted with the current server secret. An admin must reconnect Hi3D.", "not_connected");
+    throw new Hi3dError("The saved 3D generator connection could not be read. An admin must reconnect it.", "not_connected");
   }
-  if (!s.tokens) throw new Hi3dError("Hi3D is not connected. Ask an admin to connect Hi3D.", "not_connected");
+  if (!s.tokens) throw new Hi3dError("3D generation is not connected. Ask an admin to connect it.", "not_connected");
   if (s.tokens.expiresAt - 60_000 > Date.now()) return s.tokens.access;
-  if (!s.tokens.refresh) throw new Hi3dError("The Hi3D sign-in has expired. An admin must reconnect Hi3D.", "not_connected");
+  if (!s.tokens.refresh) throw new Hi3dError("The 3D generator sign-in has expired. An admin must reconnect it.", "not_connected");
 
   refreshing ??= (async () => {
     try {
       const { state: latest } = await loadConnectionState();
       const clientId = latest.clients.at(-1)?.clientId;
-      if (!clientId || !latest.tokens?.refresh) throw new Hi3dError("An admin must reconnect Hi3D.", "not_connected");
+      if (!clientId || !latest.tokens?.refresh) throw new Hi3dError("An admin must reconnect the 3D generator.", "not_connected");
       const t = await tokenRequest({ grant_type: "refresh_token", refresh_token: latest.tokens.refresh, client_id: clientId });
       latest.tokens = { ...t, refresh: t.refresh ?? latest.tokens.refresh };
       await saveConnectionState(latest);
@@ -371,7 +371,7 @@ async function accessToken(): Promise<string> {
           return latest.tokens.access;
         }
         await saveConnectionState({ ...latest, tokens: null, connectedAt: null, connectedBy: null });
-        throw new Hi3dError("The Hi3D sign-in has expired. An admin must reconnect Hi3D.", "not_connected");
+        throw new Hi3dError("The 3D generator sign-in has expired. An admin must reconnect it.", "not_connected");
       }
       throw e;
     } finally {
@@ -460,9 +460,9 @@ async function post(token: string, msg: object, sessionId: string | null) {
     },
     body: JSON.stringify(msg),
   }).catch(() => {
-    throw new Hi3dError("Could not reach Hi3D.", "network");
+    throw new Hi3dError("Could not reach the 3D generator.", "network");
   });
-  if (r.status === 401) throw new Hi3dError("The Hi3D sign-in was refused. An admin must reconnect Hi3D.", "not_connected");
+  if (r.status === 401) throw new Hi3dError("The 3D generator sign-in was refused. An admin must reconnect it.", "not_connected");
   return r;
 }
 
@@ -474,7 +474,7 @@ async function openSession(token: string) {
     null,
   );
   const reply = readRpcReply(r.headers.get("content-type") ?? "", await r.text(), id);
-  if (!r.ok || !reply || reply.error) throw new Hi3dError("Hi3D did not start a session.", "network");
+  if (!r.ok || !reply || reply.error) throw new Hi3dError("The 3D generator did not start a session.", "network");
   const s = { id: r.headers.get("mcp-session-id"), at: Date.now() };
   await post(token, { jsonrpc: "2.0", method: "notifications/initialized" }, s.id);
   return s;
@@ -491,8 +491,8 @@ async function rpc(method: string, params: object, retried = false): Promise<unk
     return rpc(method, params, true);
   }
   const reply = readRpcReply(r.headers.get("content-type") ?? "", await r.text(), id);
-  if (!reply) throw new Hi3dError(r.ok ? "Hi3D sent a reply the app could not read." : `Hi3D answered with error ${r.status}.`, r.ok ? "bad_reply" : "network");
-  if (reply.error) throw new Hi3dError(reply.error.message || "Hi3D refused the request.", "tool");
+  if (!reply) throw new Hi3dError(r.ok ? "The 3D generator sent a reply the app could not read." : `The 3D generator answered with error ${r.status}.`, r.ok ? "bad_reply" : "network");
+  if (reply.error) throw new Hi3dError(reply.error.message || "The 3D generator refused the request.", "tool");
   s.at = Date.now();
   return reply.result;
 }
@@ -518,7 +518,7 @@ export async function quoteModelForUser(
   for (const r of references) {
     const up = await callTool("upload_input", { image_base64: r.image, mime_type: r.mime });
     const fileToken = findField(up, ["file_token", "fileToken"]);
-    if (typeof fileToken !== "string") throw new Hi3dError("Hi3D did not take the picture.", "bad_reply");
+    if (typeof fileToken !== "string") throw new Hi3dError("The 3D generator did not take the picture.", "bad_reply");
     tokens.push(fileToken);
   }
   const q = readQuote(await callTool("quote_generation", { file_tokens: tokens, ...(prompt ? { prompt } : {}), ...GENERATION }));
@@ -578,7 +578,7 @@ export async function startModelForUser(userId: string, quoteId: string): Promis
     }
     if (existing.providerStatus === "ambiguous") {
       throw new Hi3dError(
-        "The previous submission did not receive a clear confirmation from Hi3D. Credits remain reserved pending admin reconciliation.",
+        "The previous submission did not receive a clear confirmation. Credits remain reserved pending admin reconciliation.",
         "ambiguous",
       );
     }
@@ -596,7 +596,7 @@ export async function startModelForUser(userId: string, quoteId: string): Promis
         errorMessage: "Hi3D accepted or processed the request without returning a valid task_id.",
       });
       throw new Hi3dError(
-        "Hi3D did not return a valid task id. Your credits remain reserved until an admin reconciles the job.",
+        "The 3D generator did not return a valid task id. Your credits remain reserved until an admin reconciles the job.",
         "ambiguous",
       );
     }
@@ -633,7 +633,7 @@ export async function startModelForUser(userId: string, quoteId: string): Promis
     const msg = err instanceof Error ? err.message : "Unknown submission error";
     await markJobAmbiguous({ jobId: job.id, errorMessage: msg });
     throw new Hi3dError(
-      "Hi3D did not confirm whether this generation started. Your credits remain reserved until an admin reconciles the job.",
+      "The 3D generator did not confirm whether this generation started. Your credits remain reserved until an admin reconciles the job.",
       "ambiguous",
     );
   }
@@ -664,7 +664,7 @@ export async function taskStateForUser(user: Pick<AuthUser, "id" | "role">, task
       const refunded = await refundSettledJob({
         jobId: job.id,
         actorUserId: null,
-        reason: `Automatic refund: Hi3D reported uncharged/refunded task failure (${state.message ?? "failed"})`,
+        reason: `Automatic refund: the 3D generator reported an uncharged or refunded task failure (${state.message ?? "failed"})`,
       });
       creditState = refunded.job.creditState;
     }
@@ -708,7 +708,7 @@ export async function readyModelForUser(user: Pick<AuthUser, "id" | "role">, tas
         if (kept) return kept;
       }
       const links = glbLinks(await callTool("get_task_outputs", { task_id: taskId }));
-      if (!links.length) throw new Hi3dError("Hi3D lists no GLB file for this model yet.", "bad_reply");
+      if (!links.length) throw new Hi3dError("No GLB file is listed for this model yet.", "bad_reply");
       const small = await shrinkGlb(await download(links[0])).catch(() => {
         throw new Hi3dError("Shrinking the model failed.", "tool");
       });
@@ -729,12 +729,12 @@ export async function readyModelForUser(user: Pick<AuthUser, "id" | "role">, tas
 const MAX_DOWNLOAD = 300 * 1024 * 1024;
 
 async function download(url: string): Promise<Uint8Array> {
-  if (!url.startsWith("https://")) throw new Hi3dError("Hi3D's download link is not secure.", "bad_reply");
+  if (!url.startsWith("https://")) throw new Hi3dError("The model's download link is not secure.", "bad_reply");
   const r = await fetch(url).catch(() => null);
-  if (!r?.ok) throw new Hi3dError("Could not download the model from Hi3D.", "network");
-  if (Number(r.headers.get("content-length") ?? 0) > MAX_DOWNLOAD) throw new Hi3dError("Hi3D's model is too large to download.", "bad_reply");
+  if (!r?.ok) throw new Hi3dError("Could not download the model.", "network");
+  if (Number(r.headers.get("content-length") ?? 0) > MAX_DOWNLOAD) throw new Hi3dError("The model is too large to download.", "bad_reply");
   const buf = new Uint8Array(await r.arrayBuffer());
-  if (buf.length > MAX_DOWNLOAD) throw new Hi3dError("Hi3D's model is too large to download.", "bad_reply");
-  if (new TextDecoder().decode(buf.subarray(0, 4)) !== "glTF") throw new Hi3dError("Hi3D's file is not a GLB model.", "bad_reply");
+  if (buf.length > MAX_DOWNLOAD) throw new Hi3dError("The model is too large to download.", "bad_reply");
+  if (new TextDecoder().decode(buf.subarray(0, 4)) !== "glTF") throw new Hi3dError("The file is not a GLB model.", "bad_reply");
   return buf;
 }

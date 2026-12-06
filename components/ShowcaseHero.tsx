@@ -62,7 +62,7 @@ export function ShowcaseHero() {
         <figcaption className="flex items-center justify-between px-2 py-1.5 text-[10px] text-ink"><span>From this photo</span><ArrowDownRight className="h-3 w-3 text-forest" /></figcaption>
       </figure>
       <div className="pointer-events-none absolute bottom-3 right-3 hidden rounded-lg bg-canvas/80 px-2.5 py-1.5 text-[11px] text-muted backdrop-blur sm:block">
-        Décor made with Hi3D
+        Décor made from photos
       </div>
     </div>
   );

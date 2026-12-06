@@ -85,7 +85,7 @@ function VenueForm({ onSave }: { onSave: () => void }) {
       <button className="btn-primary" disabled={!model || upload.busy || saving}>Save venue</button>
     </form>
     <details className="mt-4">
-      <summary className="cursor-pointer text-sm font-semibold">References · Hi3D</summary>
+      <summary className="cursor-pointer text-sm font-semibold">Make it from photos or video</summary>
       <div className="mt-2">
         <Hi3dMakeModel
           subject={{

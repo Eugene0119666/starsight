@@ -18,7 +18,7 @@ export async function POST(req: Request) {
   // a paid call on the server's Anthropic key: signed-in planners only
   return guardedUser(req, async () => {
     if (!claudeOn()) return fail(503, "claude_off", CLAUDE_OFF);
-    if (!sameSite(req)) return fail(403, "origin", "Use Hi3D from the StarSight page.");
+    if (!sameSite(req)) return fail(403, "origin", "Use this from the StarSight page.");
     const read = readPromptRequest(await req.json().catch(() => null));
     if (!read.ok) return fail(400, "bad_request", read.error);
     if (!(await takeDailyRead())) return fail(429, "daily_limit", DAILY_LIMIT_MESSAGE);
@@ -32,9 +32,9 @@ export async function POST(req: Request) {
         system: hi3dPromptSystem(read.req.kind),
         messages: [{ role: "user", content: promptUserContent(read.req) }],
       });
-      if (message.stop_reason === "refusal") return fail(422, "refused", "Claude declined to describe these pictures.");
+      if (message.stop_reason === "refusal") return fail(422, "refused", "The AI declined to describe these pictures.");
       const prompt = cleanPrompt(textOf(message));
-      if (prompt.length < 20) return fail(502, "bad_reply", "Claude answered without a description.");
+      if (prompt.length < 20) return fail(502, "bad_reply", "The AI answered without a description.");
       const usage = { input: message.usage.input_tokens, output: message.usage.output_tokens };
       return NextResponse.json({ prompt, model: message.model, usage, costUsd: visionCost(model, usage) }, { headers: noStore });
     } catch (e) {

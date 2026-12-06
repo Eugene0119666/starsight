@@ -13,7 +13,7 @@ const ORDER = "ZYX";
 
 export function buildScene(plan: ScenePlan): THREE.Group {
   const root = new THREE.Group();
-  root.name = "Venue from photos (Claude vision)";
+  root.name = "Venue from photos";
   const geos = {
     box: new THREE.BoxGeometry(1, 1, 1),
     cylinder: new THREE.CylinderGeometry(0.5, 0.5, 1, 28),

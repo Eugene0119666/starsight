@@ -80,7 +80,7 @@ export function AssetPicker({ kind, onPick, onClose }: { kind: AssetKind; onPick
             >
               {busy ? <Loader2 className="h-5 w-5 animate-spin text-forest" /> : <Upload className="h-5 w-5 text-forest" />}
               <span className="font-semibold text-forest">{busy ? "Adding…" : kind === "photo" ? "Add a photo" : "Add a GLB"}</span>
-              <span className="text-xs text-muted">{kind === "photo" ? "PNG, JPG or WebP" : "From Hi3D, shrunk if you can"}</span>
+              <span className="text-xs text-muted">{kind === "photo" ? "PNG, JPG or WebP" : "A GLB file, as small as you can"}</span>
             </button>
             {list.map((a) => (
               <button key={a.id} type="button" onClick={async () => onPick(a, a.kind === "photo" ? await photoDataUrl(a.id) : null)} className="group flex flex-col gap-1.5 rounded-xl border border-line bg-canvas p-2 text-left transition hover:border-sage/60">

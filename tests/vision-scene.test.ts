@@ -181,7 +181,10 @@ describe("POST /api/vision/scene", () => {
     delete process.env.ANTHROPIC_API_KEY;
     const res = await call();
     expect(res.status).toBe(503);
-    expect((await res.json()).message).toContain("ANTHROPIC_API_KEY");
+    const { message } = await res.json();
+    expect(message).toContain("switched off");
+    // planners never see the provider or its settings by name
+    expect(message).not.toMatch(/claude|anthropic/i);
   });
 
   it("refuses a call from another site", async () => {
