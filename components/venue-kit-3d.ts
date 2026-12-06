@@ -89,10 +89,14 @@ function buildHall(kit: HallKit, space: Space, k: Kit3D): Omit<BuiltKit, "dispos
   group.add(trusses);
   const c = kit.colours;
 
-  /* floor: boards along the hall, then the court lines at their real size */
-  const boards = keep(boardTexture(c.floor));
-  boards.repeat.set(W / BOARD_TILE_M, D / BOARD_TILE_M);
-  const floor = new THREE.Mesh(keep(new THREE.PlaneGeometry(W, D)), keep(new THREE.MeshStandardMaterial({ map: boards, roughness: 0.5 })));
+  /* floor: boards along the hall (or carpet, or tiles), then the court lines at their real size */
+  const pcFloor = hallPieces(kit);
+  const finishKind = pcFloor.floorFinish ?? "boards";
+  const accent = pcFloor.floorAccent ?? "#2f3a6b";
+  const floorTex = keep(finishKind === "carpet" ? carpetTexture(c.floor, accent) : finishKind === "tiles" ? tileTexture(c.floor, accent) : boardTexture(c.floor));
+  const tile = finishKind === "carpet" ? CARPET_TILE_M : finishKind === "tiles" ? TILE_TILE_M : BOARD_TILE_M;
+  floorTex.repeat.set(W / tile, D / tile);
+  const floor = new THREE.Mesh(keep(new THREE.PlaneGeometry(W, D)), keep(new THREE.MeshStandardMaterial({ map: floorTex, roughness: finishKind === "carpet" ? 0.95 : finishKind === "tiles" ? 0.25 : 0.5 })));
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
   group.add(floor);
@@ -163,7 +167,10 @@ function buildHall(kit: HallKit, space: Space, k: Kit3D): Omit<BuiltKit, "dispos
   const planks = keep(plankTexture(c.roof));
   planks.repeat.set(1 / PLANK_TILE_M, 1 / PLANK_TILE_M);
   // the underside of a roof gets light bounced off the floor, which the scene's lights do not do: glow a little instead
-  const roof = keep(new THREE.MeshStandardMaterial({ map: planks, roughness: 0.85, emissive: c.roof, emissiveIntensity: 0.22 }));
+  const flatCeiling = rise <= 0;
+  const roof = flatCeiling
+    ? keep(new THREE.MeshStandardMaterial({ color: c.roof, roughness: 0.9, emissive: c.roof, emissiveIntensity: 0.35 })) // inward only, so the overview sees in
+    : keep(new THREE.MeshStandardMaterial({ map: planks, roughness: 0.85, emissive: c.roof, emissiveIntensity: 0.22 }));
   const x = W / 2;
   const z = D / 2;
   const top = H + rise;
@@ -205,7 +212,9 @@ function buildHall(kit: HallKit, space: Space, k: Kit3D): Omit<BuiltKit, "dispos
     if (url) swapInModel(url, part, holder, stand, k);
   }
 
+  if (hallPieces(kit).ceiling === "coffered") cofferedCeiling(trusses, W, D, H, c, k);
   hallDressing(kit, space, { left: onLeft, right: onRight }, trusses, k);
+  chandeliers(trusses, W, D, H, hallPieces(kit).chandeliers ?? 0, k);
   return { group, trusses, eaves: H, sides };
 }
 
@@ -1018,4 +1027,143 @@ function stripeTexture(a: string, b: string): THREE.CanvasTexture {
     g.fillRect(rnd() * n, rnd() * n, 1, 2);
   }
   return finish(cv);
+}
+
+/** One carpet tile covers this many metres; one floor-tile repeat this many. */
+const CARPET_TILE_M = 2.4;
+const TILE_TILE_M = 1.2;
+
+/** A hotel carpet: the base colour with a repeating medallion and scroll pattern in the accent colour. */
+function carpetTexture(base: string, accent: string): THREE.CanvasTexture {
+  const n = 512;
+  const [cv, g] = canvas(n);
+  g.fillStyle = base;
+  g.fillRect(0, 0, n, n);
+  const light = `#${new THREE.Color(base).offsetHSL(0, -0.05, 0.12).getHexString()}`;
+  const ring = (x: number, y: number, r: number, col: string, w: number) => {
+    g.strokeStyle = col;
+    g.lineWidth = w;
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.stroke();
+  };
+  // medallions at the centre and the corners (the corners join up across tiles)
+  for (const [x, y] of [[n / 2, n / 2], [0, 0], [n, 0], [0, n], [n, n]]) {
+    ring(x, y, n * 0.2, light, 10);
+    ring(x, y, n * 0.12, accent, 6);
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      g.fillStyle = i % 2 ? accent : light;
+      g.beginPath();
+      g.ellipse(x + Math.cos(a) * n * 0.16, y + Math.sin(a) * n * 0.16, n * 0.03, n * 0.012, a, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  // scrolls between them
+  g.strokeStyle = light;
+  g.lineWidth = 5;
+  for (const [x, y] of [[n / 2, 0], [0, n / 2], [n / 2, n], [n, n / 2]]) {
+    g.beginPath();
+    g.arc(x, y, n * 0.09, 0, Math.PI * 1.5);
+    g.stroke();
+  }
+  const rnd = lcg(11);
+  for (let i = 0; i < 2500; i++) {
+    g.fillStyle = `rgba(${rnd() < 0.5 ? "0,0,0" : "255,255,255"},0.05)`;
+    g.fillRect(rnd() * n, rnd() * n, 2, 2);
+  }
+  return finish(cv);
+}
+
+/** Square floor tiles with thin joints. */
+function tileTexture(base: string, joint: string): THREE.CanvasTexture {
+  const n = 256;
+  const [cv, g] = canvas(n);
+  const hsl = { h: 0, s: 0, l: 0 };
+  new THREE.Color(base).getHSL(hsl);
+  const rnd = lcg(13);
+  for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
+    g.fillStyle = `#${new THREE.Color().setHSL(hsl.h, hsl.s, hsl.l + (rnd() - 0.5) * 0.04).getHexString()}`;
+    g.fillRect(i * n / 2, j * n / 2, n / 2, n / 2);
+  }
+  g.fillStyle = joint;
+  g.globalAlpha = 0.5;
+  g.fillRect(0, 0, n, 2);
+  g.fillRect(0, n / 2, n, 2);
+  g.fillRect(0, 0, 2, n);
+  g.fillRect(n / 2, 0, 2, n);
+  g.globalAlpha = 1;
+  return finish(cv);
+}
+
+/** A coffered ceiling: deep beams in a grid about every 2.4 m, the recessed panels glowing softly. */
+function cofferedCeiling(into: THREE.Group, W: number, D: number, H: number, c: HallKit["colours"], k: Kit3D) {
+  const { keep } = k;
+  const beam = keep(new THREE.MeshStandardMaterial({ color: c.skirting, roughness: 0.7 }));
+  const glow = keep(new THREE.MeshStandardMaterial({ color: "#fff1d0", emissive: "#ffe6b0", emissiveIntensity: 0.6, roughness: 1 }));
+  const depth = Math.min(0.35, H * 0.06);
+  const nx = Math.max(2, Math.round(W / 2.4));
+  const nz = Math.max(2, Math.round(D / 2.4));
+  const bw = 0.28;
+  const along = keep(new THREE.BoxGeometry(bw, depth, D));
+  const across = keep(new THREE.BoxGeometry(W, depth, bw));
+  for (let i = 1; i < nx; i++) {
+    const m = new THREE.Mesh(along, beam);
+    m.position.set(-W / 2 + (i * W) / nx, H - depth / 2, 0);
+    into.add(m);
+  }
+  for (let j = 1; j < nz; j++) {
+    const m = new THREE.Mesh(across, beam);
+    m.position.set(0, H - depth / 2, -D / 2 + (j * D) / nz);
+    into.add(m);
+  }
+  // a lit panel in the middle of every coffer
+  const panel = keep(new THREE.PlaneGeometry((W / nx) * 0.55, (D / nz) * 0.55));
+  const panels = new THREE.InstancedMesh(panel, glow, nx * nz);
+  const m4 = new THREE.Matrix4();
+  const rot = new THREE.Matrix4().makeRotationX(Math.PI / 2);
+  let n = 0;
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    m4.makeTranslation(-W / 2 + ((i + 0.5) * W) / nx, H - 0.01, -D / 2 + ((j + 0.5) * D) / nz).multiply(rot);
+    panels.setMatrixAt(n++, m4);
+  }
+  into.add(panels);
+}
+
+/** Crystal chandeliers in rows down the hall: a gold ring of glowing drops on a short chain. */
+function chandeliers(into: THREE.Group, W: number, D: number, H: number, count: number, k: Kit3D) {
+  if (count <= 0) return;
+  const { keep } = k;
+  const gold = keep(new THREE.MeshStandardMaterial({ color: "#c9a24a", metalness: 0.8, roughness: 0.3 }));
+  const crystal = keep(new THREE.MeshStandardMaterial({ color: "#fff8e6", emissive: "#ffe9b8", emissiveIntensity: 1.4, roughness: 0.2 }));
+  const ringGeo = keep(new THREE.TorusGeometry(0.45, 0.03, 8, 32));
+  const dropGeo = keep(new THREE.SphereGeometry(0.06, 10, 8));
+  const chainGeo = keep(new THREE.CylinderGeometry(0.012, 0.012, 0.6, 6));
+  const rows = count > 4 && W > 10 ? 2 : 1;
+  const perRow = Math.ceil(count / rows);
+  let placed = 0;
+  for (let r = 0; r < rows; r++) {
+    for (let i = 0; i < perRow && placed < count; i++, placed++) {
+      const g = new THREE.Group();
+      const x = rows === 1 ? 0 : (r === 0 ? -1 : 1) * W * 0.22;
+      g.position.set(x, H - 0.9, -D / 2 + ((i + 0.5) * D) / perRow);
+      const ring = new THREE.Mesh(ringGeo, gold);
+      ring.rotation.x = Math.PI / 2;
+      g.add(ring);
+      const chain = new THREE.Mesh(chainGeo, gold);
+      chain.position.y = 0.6;
+      g.add(chain);
+      for (let d = 0; d < 12; d++) {
+        const a = (d / 12) * Math.PI * 2;
+        const drop = new THREE.Mesh(dropGeo, crystal);
+        drop.position.set(Math.cos(a) * 0.45, -0.08 - (d % 2) * 0.1, Math.sin(a) * 0.45);
+        g.add(drop);
+      }
+      const heart = new THREE.Mesh(dropGeo, crystal);
+      heart.scale.setScalar(2.2);
+      heart.position.y = -0.25;
+      g.add(heart);
+      into.add(g);
+    }
+  }
 }

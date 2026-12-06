@@ -65,6 +65,14 @@ export interface HallPieces {
   windowCurtain: string;
   /** Timber panelling in the end gable, above the walls. */
   gable: string;
+  /** Pitched roof with trusses (missing = pitched), a flat ceiling, or a coffered ceiling (a grid of deep beams). */
+  ceiling?: "pitched" | "flat" | "coffered";
+  /** Floor finish: timber boards (missing = boards), patterned carpet or tiles. */
+  floorFinish?: "boards" | "carpet" | "tiles";
+  /** Second colour of a patterned carpet, or the tile joints. */
+  floorAccent?: string;
+  /** Chandeliers hanging from the ceiling, 0 to 12. */
+  chandeliers?: number;
 }
 
 export const HALL_PIECES: HallPieces = {
@@ -190,6 +198,19 @@ export const gardenPieces = (kit: GardenKit): GardenPieces => kit.pieces ?? GARD
  * draws it with. Stored on the space, so it reaches the client page too; piecesKit checks every value again when it
  * is drawn, since a stored copy can be anything.
  */
+/** Something the venue read saw standing in the photos (décor and furniture), placed later from the catalogue. */
+export interface SeenObject {
+  kind: SeenKind;
+  /** What it is, in a few words, e.g. "Champagne tower". */
+  name: string;
+  count: number;
+  where: SeenWhere;
+}
+export const SEEN_KINDS = ["round-tables", "long-tables", "arch", "backdrop", "floral-stand", "cake", "welcome-sign", "aisle-light", "candelabra", "balloons", "lounge-seating", "other"] as const;
+export type SeenKind = (typeof SEEN_KINDS)[number];
+export const SEEN_WHERE = ["back", "aisle", "left", "right", "front", "centre"] as const;
+export type SeenWhere = (typeof SEEN_WHERE)[number];
+
 export interface VenuePieces {
   kind: "hall" | "garden";
   /** Short name of the venue, e.g. "Community hall". */
@@ -213,6 +234,8 @@ export interface VenuePieces {
     pieces: GardenPieces;
     colours: GardenKit["colours"];
   } | null;
+  /** Décor and furniture seen in the photos (missing on older reads). */
+  objects?: SeenObject[];
 }
 
 /** Limits on a venue read from a photo. Sizes are in cm, roofRise a share of the width. */
@@ -268,6 +291,12 @@ export function cleanPieces(raw: unknown): VenuePieces | null {
     heightCm: Math.round(num(r.heightCm, L.heightCm, base.space.heightCm)),
     hall: null,
     garden: null,
+    objects: (Array.isArray(r.objects) ? r.objects : []).slice(0, 20).flatMap((x): SeenObject[] => {
+      const o = obj(x);
+      const k = SEEN_KINDS.find((v) => v === o.kind);
+      if (!k) return [];
+      return [{ kind: k, name: text(o.name, 40, k.replace("-", " ")), count: Math.round(num(o.count, [1, 60], 1)), where: SEEN_WHERE.find((v) => v === o.where) ?? "centre" }];
+    }),
   };
   if (kind === "hall") {
     const h = obj(r.hall);
@@ -296,6 +325,10 @@ export function cleanPieces(raw: unknown): VenuePieces | null {
         curtain: hex(p.curtain, d.curtain),
         windowCurtain: hex(p.windowCurtain, d.windowCurtain),
         gable: hex(p.gable, d.gable),
+        ceiling: p.ceiling === "flat" || p.ceiling === "coffered" ? p.ceiling : "pitched",
+        floorFinish: p.floorFinish === "carpet" || p.floorFinish === "tiles" ? p.floorFinish : "boards",
+        floorAccent: hex(p.floorAccent, "#2f3a6b"),
+        chandeliers: Math.round(num(p.chandeliers, [0, 12], 0)),
       },
       colours: colours(h.colours, VILLAGE_HALL.colours),
     };
@@ -366,7 +399,9 @@ export function kitSpace(kit: VenueKit): Space {
 /* ───────── hall ───────── */
 
 /** Roof rise in cm for a room of this width. */
-export const roofRiseCm = (kit: HallKit, space: Pick<Space, "widthCm">) => Math.round(space.widthCm * kit.roofRise);
+/** A flat or coffered ceiling has no rise (and no trusses). */
+export const roofRiseCm = (kit: HallKit, space: Pick<Space, "widthCm">) =>
+  kit.pieces?.ceiling === "flat" || kit.pieces?.ceiling === "coffered" ? 0 : Math.round(space.widthCm * kit.roofRise);
 
 /** Number of bays along the room: one truss between each pair. */
 export const bayCount = (kit: HallKit, space: Pick<Space, "depthCm">) => Math.max(1, Math.round(space.depthCm / kit.bayCm));
@@ -403,7 +438,7 @@ export function kitParts(kit: HallKit, space: Pick<Space, "widthCm" | "depthCm" 
   const bays = bayCount(kit, space);
   const bay = D / bays;
   const parts: KitPart[] = [{ key: "stage-end", element: "stage-end", xCm: 0, yCm: 0, zCm: D / 2, rotationDeg: 0, widthCm: W, heightCm: H + rise, fit: "stretch", anchor: "front" }];
-  for (let i = 1; i < bays; i++) {
+  for (let i = 1; i < (rise > 0 ? bays : 0); i++) {
     parts.push({ key: `truss-${i}`, element: "truss", xCm: 0, yCm: H, zCm: round(-D / 2 + i * bay), rotationDeg: 0, widthCm: W, heightCm: rise, fit: "stretch", anchor: "centre" });
   }
   const win = kit.window;

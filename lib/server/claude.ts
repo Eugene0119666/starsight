@@ -24,6 +24,16 @@ export function claudeSettings() {
   return { model, effort, fallbacks: fallbacksFor(model) };
 }
 
+/**
+ * The venue read from photos (Detailed pieces): Opus 5.5 at extra-high effort by default, as Eugene asked on 6 Dec,
+ * since it has to see the whole room and its décor. PIECES_MODEL and PIECES_EFFORT override it.
+ */
+export function piecesSettings() {
+  const model = process.env.PIECES_MODEL || "claude-opus-5-5";
+  const effort = EFFORTS.find((e) => e === process.env.PIECES_EFFORT) ?? "xhigh";
+  return { model, effort, fallbacks: fallbacksFor(model) };
+}
+
 /** Models with server-side refusal fallback ("default" routes by refusal category); Haiku 5.5 has none. */
 const HAS_FALLBACK = /^claude-(opus-5-5|sonnet-5-5|fable-5-[12])$/;
 const fallbacksFor = (model: string) => (HAS_FALLBACK.test(model) ? { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const } : {});
