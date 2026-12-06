@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import type { ChairStyle, Layout, TableShape, WeddingEvent } from "@/lib/types";
+import type { ChairStyle, EventType, Layout, StyleId, TableShape, WeddingEvent } from "@/lib/types";
 import { CHAIR_STYLES, SEAT_OPTIONS, chairStyleOf, seatsPerSet, tableSetCount } from "@/lib/table-sets";
 import { fmtDate } from "@/components/EventCards";
 import { rm } from "@/lib/budget";
+import { EVENT_TYPES, eventTypeOf } from "@/lib/event-types";
+import { STYLES, styleOf } from "@/lib/styles";
 
 export function ClientBrief({ event, update }: { event: WeddingEvent; update: (patch: Partial<WeddingEvent>) => void }) {
   const [preview, setPreview] = useState(false);
@@ -42,8 +44,23 @@ export function ClientBrief({ event, update }: { event: WeddingEvent; update: (p
         </div>
       )}
       <div className="grid gap-4 sm:grid-cols-2">
+        <div>
+          <label className="label" htmlFor="event-type">Event type</label>
+          <select id="event-type" className="field" value={eventTypeOf(event.eventType).id} onChange={(e) => update({ eventType: e.target.value as EventType })}>
+            {EVENT_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+          </select>
+        </div>
+        <div>
+          <label className="label" htmlFor="event-style">Style</label>
+          <select id="event-style" className="field" value={event.style} onChange={(e) => { const s = styleOf(e.target.value as StyleId); update({ style: s.id, palette: [...s.palette] }); }}>
+            {STYLES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+          </select>
+        </div>
+        <label className="sm:col-span-2"><span className="label">What the customer wants (optional)</span>
+          <textarea id="event-notes" className="field min-h-[72px]" maxLength={500} value={event.notes} placeholder="For example: garden feel, lots of white flowers, a photo corner by the entrance." onChange={(e) => update({ notes: e.target.value })} />
+        </label>
         <label><span className="label">Customer name</span><input className="field" value={event.couple} onChange={(e) => update({ couple: e.target.value })} /></label>
-        <label><span className="label">Wedding date</span><input className="field" type="date" value={event.date} onChange={(e) => update({ date: e.target.value })} /></label>
+        <label><span className="label">Event date</span><input className="field" type="date" value={event.date} onChange={(e) => update({ date: e.target.value })} /></label>
         <label><span className="label">Venue name</span><input className="field" value={event.venueName} onChange={(e) => update({ venueName: e.target.value })} /></label>
         <label><span className="label">Client budget (MYR)</span><input className="field" type="number" min={0} step=".01" value={event.budget ?? ""} onChange={(e) => update({ budget: e.target.value === "" ? null : Math.max(0, Number(e.target.value)) })} /></label>
         <div>

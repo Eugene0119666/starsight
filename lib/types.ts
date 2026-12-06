@@ -3,6 +3,8 @@ export type VenueType = "Ballroom" | "Garden" | "Dewan" | "Beach";
 export const VENUES: VenueType[] = ["Ballroom", "Garden", "Dewan", "Beach"];
 
 export type StyleId = "malay" | "chinese" | "garden" | "minimal" | "boho";
+/** What the event is (Eugene, 6 Dec): picked in step 1, sent to Suggest layouts. Missing = wedding. */
+export type EventType = "wedding" | "engagement" | "birthday" | "corporate" | "other";
 
 export type TableShape = "round" | "long";
 export type ChairStyle = "banquet" | "chiavari" | "crossback";
@@ -145,6 +147,7 @@ export interface WeddingEvent {
   /** Client's total budget, MYR */
   budget: number | null;
   style: StyleId;
+  eventType?: EventType;
   /** 4 colours: base, cloth, florals, accent */
   palette: [string, string, string, string];
   notes: string;

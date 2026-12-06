@@ -69,3 +69,16 @@ describe("suggest layouts: code checks every piece", () => {
     expect(Math.hypot(o.items[0].xCm - o.items[1].xCm, o.items[0].zCm - o.items[1].zCm)).toBeGreaterThanOrEqual(44);
   });
 });
+
+describe("event type and what the customer wants", () => {
+  it("are read from the brief and sent to the model", () => {
+    const r = readSuggestRequest({ ...raw, brief: { ...raw.brief, eventType: "Birthday", want: "  pastel balloons and a photo corner " } });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.req.brief.eventType).toBe("Birthday");
+    expect(r.req.brief.want).toBe("pastel balloons and a photo corner");
+    const text = suggestUserText(r.req);
+    expect(text).toContain("Birthday");
+    expect(text).toContain("photo corner");
+  });
+});

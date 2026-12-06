@@ -19,6 +19,7 @@ import { SuggestLayouts } from "@/components/SuggestLayouts";
 import type { Blocked, SuggestedItem } from "@/lib/layout-suggest";
 import { totals } from "@/lib/budget";
 import { styleOf } from "@/lib/styles";
+import { eventTypeOf } from "@/lib/event-types";
 import { GLBItemForm } from "@/components/GLBItemForm";
 import { createItem } from "@/lib/store";
 import { layoutTableItem, seatsPerSet, tablePlacements, tableRoom } from "@/lib/table-sets";
@@ -259,7 +260,9 @@ export function ItemsStep({
         <div className="min-w-0">
           <SuggestLayouts
             couple={ev.couple}
+            eventType={eventTypeOf(ev.eventType).label}
             style={styleOf(ev.style).label}
+            want={ev.notes}
             palette={[...ev.palette]}
             guests={ev.guests}
             budgetRm={totals(ev, items).remaining}

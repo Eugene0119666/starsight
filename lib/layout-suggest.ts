@@ -32,7 +32,7 @@ export interface Blocked {
 }
 
 export interface SuggestRequest {
-  brief: { couple: string; style: string; palette: string[]; guests: number; budgetSen: number | null; types: string[]; note: string };
+  brief: { couple: string; eventType?: string; style: string; want?: string; palette: string[]; guests: number; budgetSen: number | null; types: string[]; note: string };
   area: { key: string; label: string; xFrom: number; xTo: number; zFront: number; zBack: number; heightCm: number };
   blocked: Blocked[];
   catalogue: CatalogueEntry[];
@@ -100,7 +100,9 @@ export function readSuggestRequest(raw: unknown): { ok: true; req: SuggestReques
     req: {
       brief: {
         couple: str(b.couple, 80),
+        eventType: str(b.eventType, 40),
         style: str(b.style, 40),
+        want: str(b.want, 500),
         palette: (Array.isArray(b.palette) ? b.palette : []).slice(0, 4).map((v) => str(v, 9)).filter(Boolean),
         guests: Math.round(num(b.guests, 0, 5000) ?? 0),
         budgetSen: budget === null ? null : Math.round(budget),
@@ -131,12 +133,13 @@ export const LayoutOptionsSchema = z.object({
 });
 export type LayoutOptionsAnswer = z.infer<typeof LayoutOptionsSchema>;
 
-export const SUGGEST_SYSTEM = `You are an experienced Malaysian wedding decorator helping an event planner dress a venue.
+export const SUGGEST_SYSTEM = `You are an experienced Malaysian event decorator (weddings, engagements, birthdays, corporate launches) helping an event planner dress a venue.
 You get the customer's brief, one area of the venue in centimetres, what already stands there (table sets, the aisle, decor) and the planner's catalogue.
 Answer exactly 3 clearly different options. Each option places 3 to 10 catalogue items.
 
 Rules:
 - Use only catalogue ids, exactly as given. Never invent an item.
+- Choose items that suit the event type (a wedding, engagement, birthday, corporate launch…), the style and what the customer wants.
 - When the brief lists prop types, use only items of those categories.
 - Keep every item inside the area, clear of everything listed as already standing there, with about 60 cm to walk around it.
 - Put the focal piece (pelamin, arch or backdrop) at the back, facing the guests; frame entrances and the aisle; spread florals and lighting so the room feels balanced.
