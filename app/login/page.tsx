@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { ShieldCheck, Sparkles, TriangleAlert } from "lucide-react";
 import { isGoogleOAuthConfigured } from "@/lib/auth/google";
 import { getServerSession } from "@/lib/auth/guards";
+import { SIGNUP_CREDITS } from "@/lib/billing";
 import { safeNextPath } from "@/lib/server/origin";
 import { BRAND } from "@/lib/styles";
 
@@ -88,10 +89,10 @@ export default async function LoginPage({
             <p className="flex items-start gap-2">
               <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-forest" />
               <span>
-                First-time Google accounts start as planners with a private synced workspace and 0 demo generation credits until an admin grants an internal budget.
+                New planners start on the Free plan with {SIGNUP_CREDITS} credits and a private workspace that syncs across your devices.
               </span>
             </p>
-            <p>Client proposal links under <code className="font-mono">/e/[slug]</code> remain open for guests without signing in.</p>
+            <p>Links you share with your customers open without signing in.</p>
           </div>
         </section>
         <p className="mt-4 flex justify-center gap-4 text-xs text-muted">
