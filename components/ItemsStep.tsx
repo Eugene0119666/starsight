@@ -3,7 +3,7 @@
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Box, Camera, Copy, MoveDown, Plus, RotateCw, Search, Trash2 } from "lucide-react";
+import { ArrowRight, Box, Camera, Copy, Download, MoveDown, Plus, RotateCw, Search, Trash2, X } from "lucide-react";
 import { FitBadge } from "@/components/FitBadge";
 import { ItemThumb, sizeText } from "@/components/ItemThumb";
 import { Segmented } from "@/components/Segmented";
@@ -12,6 +12,7 @@ import { checkFit, clampToSpace, footprint } from "@/lib/fit";
 import { findOverlaps, freeSpot, overlapIds, shapesFor, worstFor } from "@/lib/overlap";
 import { fmtSen, itemQuote } from "@/lib/quote";
 import { newId } from "@/lib/seed";
+import { copyImage, downloadUrl, viewFileName } from "@/lib/view-files";
 import type { Item, Placement, Rotation, WeddingEvent } from "@/lib/types";
 import { defaultPlatform } from "@/lib/platform-seating";
 import { GLBItemForm } from "@/components/GLBItemForm";
@@ -52,6 +53,7 @@ export function ItemsStep({
   const [catalogueQuery, setCatalogueQuery] = useState("");
   const [templatesOnly, setTemplatesOnly] = useState(false);
   const [captureNote, setCaptureNote] = useState("");
+  const [openShot, setOpenShot] = useState<number | null>(null);
   const [overlapNote, setOverlapNote] = useState<{ id: string; text: string } | null>(null);
   const [areaKey, setAreaKey] = useState<string | null>(null);
   const venue = useVenueFit(venueUrl, ev.space.widthCm);
@@ -75,11 +77,18 @@ export function ItemsStep({
         setCaptureNote("The 3D view is still loading. Try again when it appears.");
         return;
       }
-      update({ shots: [...ev.shots, shot].slice(-6) });
-      setCaptureNote("View captured for client.");
+      const shots = [...ev.shots, shot].slice(-6);
+      update({ shots });
+      setCaptureNote(ev.shots.length >= 6 ? "View captured for client. The oldest view was dropped (6 at most)." : "View captured for client. Tap it below to download or copy it.");
     } catch {
       setCaptureNote("Could not capture this view.");
     }
+  };
+  const downloadHD = () => {
+    const png = scene.current?.captureHD();
+    if (!png || !png.startsWith("data:image/")) return setCaptureNote("The 3D view is still loading. Try again when it appears.");
+    downloadUrl(png, viewFileName(ev.couple, ev.shots.length + 1, "png").replace("-view-", "-view-hd-"));
+    setCaptureNote("HD picture downloaded (twice the screen size). It is not added to the client page.");
   };
   const byId = new Map(items.map((i) => [i.id, i]));
   const query = catalogueQuery.trim().toLowerCase();
@@ -229,6 +238,9 @@ export function ItemsStep({
             <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={capture}>
               <Camera className="h-3.5 w-3.5" /> Capture view for client
             </button>
+            <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={downloadHD}>
+              <Download className="h-3.5 w-3.5" /> Download HD
+            </button>
           </div>
           <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-canvas px-3 py-2 text-sm">
             <span>{tables.length} table {tables.length === 1 ? "set" : "sets"} · {tableItem.name}</span>
@@ -287,8 +299,10 @@ export function ItemsStep({
           {ev.shots.length > 0 && (
             <div aria-label="Captured client views" className="mt-2 flex gap-2 overflow-x-auto">
               {ev.shots.map((shot, index) => (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img key={index} src={shot} alt={`Captured view ${index + 1}`} className="h-14 w-20 rounded border border-line object-cover" />
+                <button key={index} type="button" onClick={() => setOpenShot(index)} aria-label={`Open captured view ${index + 1}`} className="shrink-0 rounded border border-line hover:border-sage">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={shot} alt={`Captured view ${index + 1}`} className="h-14 w-20 rounded object-cover" />
+                </button>
               ))}
             </div>
           )}
@@ -431,6 +445,20 @@ export function ItemsStep({
         </aside>
       </div>
 
+      {openShot !== null && ev.shots[openShot] && (
+        <ShotViewer
+          src={ev.shots[openShot]}
+          n={openShot + 1}
+          couple={ev.couple}
+          onClose={() => setOpenShot(null)}
+          onDelete={() => {
+            update({ shots: ev.shots.filter((_, i) => i !== openShot) });
+            setOpenShot(null);
+            setCaptureNote(`Captured view ${openShot + 1} deleted.`);
+          }}
+        />
+      )}
+
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted">
           {notFitting > 0
@@ -521,5 +549,37 @@ function IconBtn({ label, onClick, danger, children }: { label: string; onClick:
     >
       {children}
     </button>
+  );
+}
+
+/** One captured view, large, with Download, Copy and Delete. Esc or the backdrop closes it. */
+function ShotViewer({ src, n, couple, onClose, onDelete }: { src: string; n: number; couple: string; onClose: () => void; onDelete: () => void }) {
+  const [note, setNote] = useState("");
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [onClose]);
+  const copy = async () => {
+    const r = await copyImage(src);
+    setNote(r === "copied" ? "Copied. Paste it into WhatsApp Web or an email." : r === "unsupported" ? "This browser cannot copy pictures. Use Download instead." : "Copy was refused by the browser. Use Download instead.");
+  };
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
+      <div role="dialog" aria-modal="true" aria-label={`Captured view ${n}`} className="w-full max-w-3xl rounded-2xl border border-line bg-panel p-4" onClick={(e) => e.stopPropagation()}>
+        <div className="mb-3 flex items-center justify-between">
+          <h3 className="text-sm font-semibold">Captured view {n}</h3>
+          <button type="button" className="rounded-lg p-1.5 text-muted hover:text-ink" aria-label="Close" onClick={onClose}><X className="h-4 w-4" /></button>
+        </div>
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={src} alt={`Captured view ${n}`} className="max-h-[65vh] w-full rounded-xl object-contain" />
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <button type="button" className="btn-primary px-4 py-2 text-xs" onClick={() => downloadUrl(src, viewFileName(couple, n, "jpg"))}><Download className="h-3.5 w-3.5" /> Download</button>
+          <button type="button" className="btn-ghost px-4 py-2 text-xs" onClick={copy}><Copy className="h-3.5 w-3.5" /> Copy image</button>
+          <button type="button" className="btn-ghost ml-auto px-4 py-2 text-xs text-red-300" onClick={onDelete}><Trash2 className="h-3.5 w-3.5" /> Delete</button>
+        </div>
+        <p className="mt-2 min-h-5 text-xs text-muted" role="status" aria-live="polite">{note}</p>
+      </div>
+    </div>
   );
 }

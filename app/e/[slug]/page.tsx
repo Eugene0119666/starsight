@@ -3,13 +3,14 @@
 import dynamic from "next/dynamic";
 import { useParams } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
-import { CalendarDays, CheckCircle2, MapPin, MessageSquare, RefreshCw, Users } from "lucide-react";
+import { CalendarDays, CheckCircle2, Download, MapPin, MessageSquare, RefreshCw, Users } from "lucide-react";
 import { Swatches, fmtDate } from "@/components/EventCards";
 import { ItemThumb, sizeText } from "@/components/ItemThumb";
 import { BRAND, styleOf } from "@/lib/styles";
 import { rm, totals } from "@/lib/budget";
 import { fmtSen, itemLines, itemQuote } from "@/lib/quote";
 import { fetchShare, sendFeedback } from "@/lib/share-client";
+import { downloadUrl, viewFileName } from "@/lib/view-files";
 import { sharedModelPath } from "@/lib/assets";
 import type { ShareSnapshot } from "@/lib/share-server";
 import type { Theme } from "@/lib/types";
@@ -101,7 +102,7 @@ export default function ProposalPage() {
     if (r === "ok") return setSent(decision);
     if (r === "stale_revision") {
       setStaleRevision(true);
-      setErr("Your planner updated this proposal while you were viewing it. Reload to review the latest revision before responding.");
+      setErr("Your planner updated this page while you were looking at it. Reload to see the latest version, then answer.");
       return;
     }
     setErr(r === "not_found" ? "This page has been closed by your planner." : "Could not send. Check your connection and try again.");
@@ -115,7 +116,7 @@ export default function ProposalPage() {
           <span className="text-sage">.</span>
           {snap?.studio && <span className="ml-2 font-normal text-muted">{snap.studio}</span>}
         </span>
-        <span className="pill">Event preview · Rev {revision}</span>
+        <span className="pill">Event preview</span>
       </header>
 
       <section className="mt-8">
@@ -151,6 +152,13 @@ export default function ProposalPage() {
             <div className="pointer-events-none absolute left-3 top-3 rounded-lg bg-canvas/80 px-2.5 py-1 text-xs text-muted backdrop-blur">Vendors’ items, to scale · drag to look around</div>
           )}
         </div>
+        {typeof current === "number" && shots[current] && (
+          <div className="mt-2 flex justify-end">
+            <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={() => downloadUrl(shots[current], viewFileName(ev.couple, current + 1, "jpg"))}>
+              <Download className="h-3.5 w-3.5" /> Download this view
+            </button>
+          </div>
+        )}
         <div className="mt-3 flex flex-wrap gap-2">
           {shots.map((s, i) => (
             <button key={i} onClick={() => setView(i)} className={`h-14 w-20 overflow-hidden rounded-lg border-2 ${current === i ? "border-sage" : "border-line"}`}>
@@ -290,8 +298,8 @@ export default function ProposalPage() {
             <CheckCircle2 className="mx-auto h-8 w-8 text-forest" />
             <div className="mt-2 font-semibold">
               {sent === "approve"
-                ? `Thank you. Your planner has been told you approve revision ${revision}.`
-                : `Thanks. Your planner will review your changes for revision ${revision}.`}
+                ? `Thank you. Your planner has been told you approve this version.`
+                : `Thanks. Your planner will look at your changes.`}
             </div>
             <button className="btn-ghost mt-4" onClick={() => setSent(null)}>
               Send another response
@@ -302,7 +310,7 @@ export default function ProposalPage() {
             <h2 className="flex items-center gap-2 text-lg font-bold">
               <MessageSquare className="h-5 w-5 text-forest" /> What do you think?
             </h2>
-            <p className="mt-1 text-xs text-muted">Your response applies specifically to published revision {revision} of this proposal.</p>
+            <p className="mt-1 text-xs text-muted">Your answer is for the version shown on this page.</p>
             <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_2fr]">
               <div>
                 <label className="label" htmlFor="nm">
