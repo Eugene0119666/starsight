@@ -54,11 +54,8 @@ export default async function LoginPage({
         </div>
 
         <section className="card mt-6 p-7">
-          <div className="text-[11px] font-semibold tracking-[0.16em] text-forest">PASSWORDLESS SIGN-IN</div>
-          <h1 className="mt-1.5 text-2xl font-bold tracking-tight">Sign in to {BRAND}</h1>
-          <p className="mt-1.5 text-sm leading-relaxed text-muted">
-            Sign up or sign in with your verified Google account to manage event spaces, vendor items, private 3D assets, and client links.
-          </p>
+          <h1 className="text-2xl font-bold tracking-tight">Sign in to {BRAND}</h1>
+          <p className="mt-1.5 text-sm leading-relaxed text-muted">Plan your venue in 3D, then share the layout and quote with your customer.</p>
 
           {errorMessage && (
             <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-red-400/30 bg-red-500/10 px-3.5 py-3 text-sm text-red-200">
@@ -85,15 +82,10 @@ export default async function LoginPage({
             )}
           </div>
 
-          <div className="mt-6 space-y-2 border-t border-line pt-4 text-xs leading-relaxed text-muted">
-            <p className="flex items-start gap-2">
-              <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-forest" />
-              <span>
-                New planners start on the Free plan with {SIGNUP_CREDITS} credits and a private workspace that syncs across your devices.
-              </span>
-            </p>
-            <p>Links you share with your customers open without signing in.</p>
-          </div>
+          <p className="mt-6 flex items-start gap-2 border-t border-line pt-4 text-xs leading-relaxed text-muted">
+            <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-forest" />
+            <span>New accounts get {SIGNUP_CREDITS} free credits. Customers open your links without signing in.</span>
+          </p>
         </section>
         <p className="mt-4 flex justify-center gap-4 text-xs text-muted">
           <Link href="/privacy" className="hover:underline">Privacy policy</Link>
