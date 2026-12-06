@@ -4,7 +4,8 @@ import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { TopBar } from "@/components/TopBar";
 import { Hi3dMakeModel } from "@/components/Hi3dMakeModel";
-import { GLBItemForm } from "@/components/GLBItemForm";
+import { GLBItemForm, MODEL_SOURCES, type ModelSource } from "@/components/GLBItemForm";
+import { Segmented } from "@/components/Segmented";
 import { useUpload } from "@/components/AssetPicker";
 import { setVenuePrice } from "@/lib/asset-store";
 import { createItem } from "@/lib/store";
@@ -53,6 +54,7 @@ export default function NewAssetPage() {
 
 function VenueForm({ onSave }: { onSave: () => void }) {
   const [model, setModel] = useState<Asset | null>(null);
+  const [source, setSource] = useState<ModelSource>("photos");
   const [price, setPrice] = useState("0");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -77,16 +79,16 @@ function VenueForm({ onSave }: { onSave: () => void }) {
 
   return (
     <>
-    <form className="space-y-4" onSubmit={save}>
+    <form id="venue-form" className="space-y-4" onSubmit={save}>
       <label className="block"><span className="label">Price (MYR)</span><input className="field" type="number" min="0" max={PRICE_MAX_SEN / 100} step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} required /></label>
-      <label className="block"><span className="label">GLB model</span><input className="field" type="file" accept=".glb,model/gltf-binary" disabled={upload.busy || saving} onChange={(e) => { void upload.upload(e.target.files, "model"); e.target.value = ""; }} /></label>
-      {model && <p className="text-sm text-muted">{model.name}</p>}
-      {(error || upload.error) && <p role="alert" className="text-sm text-red-400">{error || upload.error}</p>}
-      <button className="btn-primary" disabled={!model || upload.busy || saving}>Save venue</button>
+      <div>
+        <p className="label">Make the 3D model from</p>
+        <Segmented<ModelSource> value={source} options={MODEL_SOURCES} onChange={setSource} />
+      </div>
+      {source === "glb" && <label className="block"><span className="label">GLB model</span><input className="field" type="file" accept=".glb,model/gltf-binary" disabled={upload.busy || saving} onChange={(e) => { void upload.upload(e.target.files, "model"); e.target.value = ""; }} /></label>}
     </form>
-    <details className="mt-4">
-      <summary className="cursor-pointer text-sm font-semibold">Make it from photos or video</summary>
-      <div className="mt-2">
+    {source === "photos" && (
+      <div className="mt-4">
         <Hi3dMakeModel
           subject={{
             key: "new-venue",
@@ -99,7 +101,12 @@ function VenueForm({ onSave }: { onSave: () => void }) {
           onModel={(_, asset) => setModel(asset)}
         />
       </div>
-    </details>
+    )}
+    <div className="mt-4 space-y-2">
+      {model && <p className="text-sm text-muted">Model: {model.name}</p>}
+      {(error || upload.error) && <p role="alert" className="text-sm text-red-400">{error || upload.error}</p>}
+      <button type="submit" form="venue-form" className="btn-primary" disabled={!model || upload.busy || saving}>Save venue</button>
+    </div>
     </>
   );
 }
