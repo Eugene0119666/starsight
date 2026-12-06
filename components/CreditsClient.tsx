@@ -180,7 +180,7 @@ export function CreditsClient() {
                     <tr key={l.id} className="border-t border-line">
                       <td className="px-4 py-3 font-semibold">{LEDGER_LABEL[l.eventType] ?? l.eventType}</td>
                       <td className="px-4 py-3 text-xs text-ink/85">
-                        {l.reason}
+                        {l.reason.replace(/\bHi3[Dd]\b/g, "3D")}
                         {l.actorEmail && <div className="text-[11px] text-muted">By {l.actorEmail}</div>}
                       </td>
                       <td className="px-4 py-3 text-right tabular-nums">{l.deltaAllowance ? fmtDelta(l.deltaAllowance) : "—"}</td>

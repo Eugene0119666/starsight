@@ -292,9 +292,9 @@ function ItemQuotePanel({ ev, items, update }: Omit<StepProps, "next"> & { items
   }).length;
 
   return (
-    <Panel title="Items from vendors" sub="Prices from each vendor’s catalogue, quantities from the Items step. Totals are worked out in sen, so they do not drift." badge={`${q.lines.length} items`}>
+    <Panel title="Items from vendors" sub="Prices from each vendor’s catalogue, quantities from the Layout step. Totals are worked out in sen, so they do not drift." badge={`${q.lines.length} items`}>
       {q.lines.length === 0 ? (
-        <p className="rounded-2xl border border-dashed border-line bg-sage-tint/50 p-5 text-center text-sm text-muted">No vendor items placed yet. Add them in the Items step.</p>
+        <p className="rounded-2xl border border-dashed border-line bg-sage-tint/50 p-5 text-center text-sm text-muted">No vendor items placed yet. Add them in the Layout step.</p>
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-line">
           <table className="w-full min-w-[560px] text-sm">
@@ -340,7 +340,7 @@ function ItemQuotePanel({ ev, items, update }: Omit<StepProps, "next"> & { items
       )}
       {notFitting > 0 && (
         <p className="mt-3 flex items-center gap-2 text-sm text-red-300">
-          <TriangleAlert className="h-4 w-4 shrink-0" /> {notFitting} placed {notFitting === 1 ? "item does" : "items do"} not fit the space. Fix it in the Items step before sending.
+          <TriangleAlert className="h-4 w-4 shrink-0" /> {notFitting} placed {notFitting === 1 ? "item does" : "items do"} not fit the space. Fix it in the Layout step before sending.
         </p>
       )}
       {q.lines.length > 0 && <p className="mt-3 text-xs text-muted">If a line in the budget below covers the same thing as an item here, remove it so it is not counted twice.</p>}

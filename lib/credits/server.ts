@@ -429,7 +429,7 @@ export async function reserveCreditsForQuote(input: {
           ${ledgerId}, r.user_id, r.user_id, j.id, 'reserve',
           0, r.credits, 0,
           r.allowance, r.reserved, r.used, (r.allowance - r.reserved - r.used),
-          'Reserved ' || r.credits || ' credits for Hi3D quote ' || r.quote_id,
+          'Reserved ' || r.credits || ' credits for 3D quote ' || r.quote_id,
           ${`job:${jobId}:reserve`},
           ${now}
         FROM reserved_acct r
