@@ -117,8 +117,8 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
         s: "unavailable",
         message:
           user.role === "admin"
-            ? "Hi3D is not connected yet. Connect it in the admin console under Connections."
-            : "Hi3D is not connected right now. Ask an admin to connect the demo Hi3D account.",
+            ? "3D generation is not connected yet. Connect it in the admin console under Connections."
+            : "3D generation is not available right now. Ask an admin to turn it on.",
       });
     } else {
       setView({ s: "failed", message: err.message });
@@ -137,8 +137,8 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
       if (t.userCredits) setUserCredits(t.userCredits);
       if (t.state === "failed") {
         void refreshCredits();
-        const extra = t.refunded ? " Your StarSight credits were automatically refunded." : " If Hi3D refunded this run, an admin can reconcile it.";
-        return setView({ s: "failed", message: `Hi3D could not make this model${t.message ? `: ${t.message}` : "."}${extra}` });
+        const extra = t.refunded ? " Your StarSight credits were automatically refunded." : " If this run was not charged, an admin can reconcile it.";
+        return setView({ s: "failed", message: `The 3D model could not be made${t.message ? `: ${t.message}` : "."}${extra}` });
       }
       if (t.state === "done") break;
       setView({ s: "making", taskId, credits, progress: t.progress });
@@ -148,7 +148,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
     setView({ s: "fetching" });
     const blob = await hi3d.model(taskId);
     const { asset } = await addFile(new File([blob], `${subject.name}.glb`, { type: "model/gltf-binary" }));
-    const name = `${subject.name} (Hi3D)`.slice(0, 60);
+    const name = `${subject.name} (3D)`.slice(0, 60);
     await renameAsset(asset.id, name);
     onModelRef.current(modelRefOf(asset), { ...asset, name });
     void refreshCredits();
@@ -182,8 +182,8 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
             s: "unavailable",
             message:
               user.role === "admin"
-                ? "Hi3D is not connected yet. Connect it in the admin console under Connections."
-                : "Hi3D is not connected right now. Ask an admin to connect the demo Hi3D account.",
+                ? "3D generation is not connected yet. Connect it in the admin console under Connections."
+                : "3D generation is not available right now. Ask an admin to turn it on.",
           });
         } else {
           setView({ s: "idle" });
@@ -203,7 +203,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
     const list = [...(files ?? [])];
     if (list.some((f) => !PHOTO_TYPES.test(f.type) || f.size > PHOTO_MAX_BYTES)) return setNote("Pick PNG, JPG or WebP photos under 8 MB.");
     const room = MAX_REFERENCES - pictures.length;
-    if (list.length > room) setNote(`Hi3D takes ${MAX_REFERENCES} pictures; the first ${Math.max(0, room)} were added.`);
+    if (list.length > room) setNote(`Up to ${MAX_REFERENCES} pictures are used; the first ${Math.max(0, room)} were added.`);
     const added = await Promise.all(list.slice(0, Math.max(0, room)).map(async (f) => ({ id: pictureId(), src: await shrinkImage(f, 1600, 0.9), from: "upload" as const })));
     setPictures((p) => [...p, ...added].slice(0, MAX_REFERENCES));
   };
@@ -255,7 +255,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
         w = { text: r.prompt, by: r.model, costUsd: r.costUsd, why: null };
       } catch (e) {
         // the connection is checked again by the price call, which says what is wrong
-        w = { text: subject.template, by: null, costUsd: null, why: e instanceof Error ? e.message : "Claude could not write the description." };
+        w = { text: subject.template, by: null, costUsd: null, why: e instanceof Error ? e.message : "The description could not be written." };
       }
       setWritten(w);
       setView({ s: "quoting" });
@@ -283,24 +283,24 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
     <section className="card p-5">
       <div className="flex items-start justify-between gap-2">
         <h2 className="flex items-center gap-2 text-sm font-semibold">
-          <Sparkles className="h-4 w-4 text-forest" /> Make 3D model with Hi3D
+          <Sparkles className="h-4 w-4 text-forest" /> Make a 3D model from photos
         </h2>
         <Link href="/credits" className="text-[11px] font-semibold text-forest hover:underline">
           {userCredits.available} credits left
         </Link>
       </div>
       <p className="mt-0.5 text-xs text-muted">
-        From up to {MAX_REFERENCES} pictures of the {what}. Live price from Hi3D is checked against your internal StarSight demo quota before anything is reserved.
+        From up to {MAX_REFERENCES} pictures of the {what}. The live price is checked against your StarSight credits before anything is reserved.
       </p>
 
-      {view.s === "checking" && <p className="mt-3 text-sm text-muted">Checking Hi3D…</p>}
+      {view.s === "checking" && <p className="mt-3 text-sm text-muted">Checking…</p>}
 
       {view.s === "unavailable" && (
         <p className="mt-3 text-sm text-muted">
           {view.message}{" "}
           {user.role === "admin" && (
             <Link href="/admin/hi3d" className="font-semibold text-forest hover:underline">
-              Open Admin Hi3D
+              Open Connections
             </Link>
           )}
         </p>
@@ -415,14 +415,14 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
                 if (!f) return;
                 videoGen.current++;
                 setSuggesting(false);
-                setNote("The video stays in this browser; only the frames you keep are sent to Hi3D.");
+                setNote("The video stays in this browser; only the frames you keep are sent.");
                 setVideo(URL.createObjectURL(f));
               }}
             />
           </div>
           {note && <p className="text-xs text-muted">{note}</p>}
 
-          <p className="text-xs text-muted">Claude reads the pictures and writes the description for Hi3D. You see it with the price, before anything is reserved.</p>
+          <p className="text-xs text-muted">StarSight AI reads the pictures and writes the description. You see it with the price, before anything is reserved.</p>
 
           {pictures.length ? (
             <button type="button" className="btn-primary w-full justify-center" disabled={view.s === "unavailable"} onClick={() => void getQuote()}>
@@ -436,13 +436,13 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
 
       {view.s === "writing" && (
         <p className="mt-3 flex items-center gap-2 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Claude is reading {pictures.length === 1 ? "the picture" : `${pictures.length} pictures`} and writing the description…
+          <Loader2 className="h-4 w-4 animate-spin" /> Reading {pictures.length === 1 ? "the picture" : `${pictures.length} pictures`} and writing the description…
         </p>
       )}
 
       {view.s === "quoting" && (
         <p className="mt-3 flex items-center gap-2 text-sm text-muted">
-          <Loader2 className="h-4 w-4 animate-spin" /> Sending {pictures.length === 1 ? "the picture" : `${pictures.length} pictures`} and requesting a live quote from Hi3D…
+          <Loader2 className="h-4 w-4 animate-spin" /> Sending {pictures.length === 1 ? "the picture" : `${pictures.length} pictures`} and requesting a live price…
         </p>
       )}
 
@@ -453,7 +453,7 @@ export function Hi3dMakeModel({ subject, onModel }: { subject: Hi3dSubject; onMo
       {view.s === "making" && (
         <div className="mt-3">
           <p className="flex items-center gap-2 text-sm">
-            <Loader2 className="h-4 w-4 animate-spin" /> Hi3D is making the model{view.progress !== null ? ` (${view.progress}%)` : ""}…
+            <Loader2 className="h-4 w-4 animate-spin" /> Making the 3D model{view.progress !== null ? ` (${view.progress}%)` : ""}…
           </p>
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-line">
             <div className="h-full rounded-full bg-forest transition-all" style={{ width: `${Math.max(5, view.progress ?? 5)}%` }} />
@@ -485,17 +485,17 @@ function Quote({ q, written, busy, onConfirm, onCancel }: { q: Hi3dQuote; writte
   return (
     <div className="mt-3 rounded-xl border border-line p-3">
       <p className="text-sm">
-        Live Hi3D quote: <strong>{q.credits} credits</strong>
+        Live price: <strong>{q.credits} credits</strong>
         <span className="text-muted"> · your available quota: {q.userCredits.available}</span>.
       </p>
       <p className="mt-1 text-xs text-muted">
-        Hi3D v3.0, textured, private. Credits are reserved from your internal StarSight demo quota before submitting and settled once Hi3D accepts the job.
+        Textured and private to your account. Credits are reserved from your StarSight quota before submitting and settled once the job is accepted.
       </p>
       {written && (
         <div className="mt-2 rounded-lg bg-canvas p-2 text-xs">
-          <p className="font-semibold">{written.by ? `Description Claude wrote for Hi3D (${written.by}${written.costUsd !== null ? `, about US$${written.costUsd.toFixed(3)}` : ""})` : "Description sent to Hi3D (template)"}</p>
+          <p className="font-semibold">{written.by ? "Description written from your pictures" : "Standard description"}</p>
           <p className="mt-1 text-muted">{written.text}</p>
-          {written.why && <p className="mt-1 text-amber-300">Claude could not write it: {written.why}</p>}
+          {written.why && <p className="mt-1 text-amber-300">A standard description is used: {written.why}</p>}
         </div>
       )}
       {overCap && <p className="mt-2 text-xs text-red-400">Above this app’s {q.maxCredits}-credit per-job cap, so it cannot be started from here.</p>}

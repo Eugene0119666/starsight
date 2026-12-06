@@ -72,7 +72,7 @@ export function GLBItemForm({ initial = emptyItem(), hi3dKey = "new-item", showR
       <button className="btn-primary" disabled={saving || upload.busy || !model}>{saving || upload.busy ? "Saving…" : "Save item"}</button>
     </form>
     <details className="mt-4" open={showReferences || undefined}>
-      <summary className="cursor-pointer text-sm font-semibold">References · Hi3D</summary>
+      <summary className="cursor-pointer text-sm font-semibold">Make it from photos or video</summary>
       <div className="mt-2">
         <Hi3dMakeModel subject={hi3dSubject(hi3dKey, { ...initial, name })} onModel={(_, asset) => pick(asset)} />
       </div>

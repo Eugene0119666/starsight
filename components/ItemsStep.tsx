@@ -322,7 +322,7 @@ export function ItemsStep({
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold">Catalogue</h3>
             <button type="button" className="text-xs font-semibold text-forest hover:underline" aria-expanded={creating} onClick={() => setCreating(!creating)}>
-              {creating ? "Close" : "Add item / Hi3D"}
+              {creating ? "Close" : "Add item"}
             </button>
           </div>
           {creating && <div className="rounded-xl border border-line p-3">

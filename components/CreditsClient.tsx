@@ -88,7 +88,7 @@ export function CreditsClient() {
         <div className="mt-5 flex items-start gap-2.5 rounded-2xl border border-line bg-card px-4 py-3.5 text-xs leading-relaxed text-muted">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-forest" />
           <span>
-            <strong>Internal demo quota:</strong> New planner accounts start at 0 credits until an admin grants a demo budget. Credits are reserved atomically against Hi3D’s live quote before submitting, settled once on accepted jobs, and released on uncharged failures. No payments, credit sales, or rollover apply in this demo — a public paid version requires a separately authorized Hi3D commercial API or agreement because personal Hi3D credits are non-transferable.
+            <strong>Internal demo quota:</strong> New planner accounts start at 0 credits until an admin grants a demo budget. Credits are reserved against the live price before submitting, settled once on accepted jobs, and released on uncharged failures. No payments, credit sales, or rollover apply in this demo.
           </span>
         </div>
 
@@ -98,7 +98,7 @@ export function CreditsClient() {
           <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
             <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />
             <span>
-              One or more submissions did not receive a clear confirmation from Hi3D. Those credits remain reserved while an admin verifies and reconciles the job.
+              One or more submissions did not receive a clear confirmation from the 3D generator. Those credits remain reserved while an admin verifies and reconciles the job.
             </span>
           </div>
         )}
@@ -122,7 +122,7 @@ export function CreditsClient() {
                 {jobs.length === 0 ? (
                   <tr>
                     <td colSpan={7} className="px-4 py-6 text-center text-muted">
-                      {loading ? "Loading generation history…" : "No Hi3D generation jobs yet."}
+                      {loading ? "Loading generation history…" : "No 3D generation jobs yet."}
                     </td>
                   </tr>
                 ) : (

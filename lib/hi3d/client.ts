@@ -140,7 +140,7 @@ export async function referencesForHi3d(pictures: (string | Blob)[]): Promise<Re
       return r.blob();
     }),
   );
-  if (blobs.some((b) => !OK_TYPES.includes(b.type))) throw new Hi3dCallError("Hi3D takes PNG, JPG or WebP pictures.", "photo");
+  if (blobs.some((b) => !OK_TYPES.includes(b.type))) throw new Hi3dCallError("Use PNG, JPG or WebP pictures.", "photo");
   for (const [px, q] of [blobs.length > 1 ? [1280, 0.86] : [2048, 0.9], [960, 0.8], [720, 0.75]] as const) {
     const urls = await Promise.all(blobs.map((b) => shrinkImage(b, px, q)));
     const refs = urls.map((u) => ({ image: u.slice(u.indexOf(",") + 1), mime: u.slice(5, u.indexOf(";")) }));

@@ -85,7 +85,7 @@ export function ItemForm({ initial, submitLabel, onSubmit, onCancel, note }: { i
           <FolderOpen className="h-3.5 w-3.5" /> Choose from assets
         </button>
         {photoUp.error && <p className="mt-2 text-xs text-red-400">{photoUp.error}</p>}
-        <p className="mt-3 text-xs leading-relaxed text-muted">The same photo goes to Hi3D to make the 3D model. It is resized here so it fits in browser storage, and kept in your assets.</p>
+        <p className="mt-3 text-xs leading-relaxed text-muted">The same photo is used to make the 3D model. It is resized here so it fits in browser storage, and kept in your assets.</p>
       </div>
 
       <div className="space-y-4">
@@ -211,7 +211,7 @@ export function ItemForm({ initial, submitLabel, onSubmit, onCancel, note }: { i
               </button>
             )}
           </div>
-          <p className="mt-1 text-xs text-muted">The GLB from Hi3D. Add it once in Assets, or from here, and pick it for any item.</p>
+          <p className="mt-1 text-xs text-muted">The item's GLB file. Add it once in Assets, or from here, and pick it for any item.</p>
           <Err k="modelUrl" />
         </div>
 

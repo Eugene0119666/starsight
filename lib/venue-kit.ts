@@ -262,7 +262,7 @@ export function cleanPieces(raw: unknown): VenuePieces | null {
   const out: VenuePieces = {
     kind,
     name: text(r.name, L.name, kind === "hall" ? "Hall" : "Garden"),
-    sizeNote: text(r.sizeNote, L.sizeNote, "Sizes are Claude's estimate from the photo. Measure the venue before you rely on them."),
+    sizeNote: text(r.sizeNote, L.sizeNote, "Sizes are an AI estimate from the photo. Measure the venue before you rely on them."),
     widthCm: Math.round(num(r.widthCm, L.widthCm, base.space.widthCm)),
     depthCm: Math.round(num(r.depthCm, L.depthCm, base.space.depthCm)),
     heightCm: Math.round(num(r.heightCm, L.heightCm, base.space.heightCm)),
@@ -322,7 +322,7 @@ export function piecesKit(raw: VenuePieces): VenueKit | null {
   if (piecesCache.has(raw)) return piecesCache.get(raw)!;
   const p = cleanPieces(raw);
   let kit: VenueKit | null = null;
-  const about = "Drawn in code from the pieces Claude vision saw in your photo, at the sizes above.";
+  const about = "Drawn from the pieces StarSight AI saw in your photo, at the sizes above.";
   if (p?.hall) {
     kit = {
       ...VILLAGE_HALL,

@@ -108,10 +108,10 @@ export const PIECES_MAX_CHARS = 8000;
  */
 export function checkPieces(raw: unknown): { ok: true; pieces: VenuePieces } | { ok: false; error: string } {
   const r = (raw ?? {}) as Record<string, unknown>;
-  if (r.kind === "hall" && (!r.hall || typeof r.hall !== "object")) return { ok: false, error: "Claude's answer said hall but left out the hall's settings." };
-  if (r.kind === "garden" && (!r.garden || typeof r.garden !== "object")) return { ok: false, error: "Claude's answer said garden but left out the garden's settings." };
+  if (r.kind === "hall" && (!r.hall || typeof r.hall !== "object")) return { ok: false, error: "The AI's answer said hall but left out the hall's settings." };
+  if (r.kind === "garden" && (!r.garden || typeof r.garden !== "object")) return { ok: false, error: "The AI's answer said garden but left out the garden's settings." };
   const pieces = cleanPieces(raw);
-  if (!pieces) return { ok: false, error: "Claude's answer was neither a hall nor a garden." };
+  if (!pieces) return { ok: false, error: "The AI's answer was neither a hall nor a garden." };
   return { ok: true, pieces };
 }
 

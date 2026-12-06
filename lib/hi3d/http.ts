@@ -34,7 +34,7 @@ const HI3D_STATUS: Record<Hi3dError["code"], number> = {
 
 async function runWithErrorMapping(run: () => Promise<Response>): Promise<Response> {
   const missing = missingStorage();
-  if (missing) return fail(503, "off", `Hi3D needs ${missing} on Vercel. Connect Neon Postgres to the project.`);
+  if (missing) return fail(503, "off", `3D generation is not set up on this server (${missing} is missing). Ask the site admin.`);
   try {
     return await run();
   } catch (e) {

@@ -20,7 +20,7 @@ export async function POST(req: Request) {
   const auth = await requireApiUser(req);
   if (!auth.ok) return auth.response;
   if (!claudeOn()) return fail(503, "off", CLAUDE_OFF);
-  if (!sameSite(req)) return fail(403, "origin", "Use Claude vision from the StarSight page.");
+  if (!sameSite(req)) return fail(403, "origin", "Use this from the StarSight page.");
   if (Number(req.headers.get("content-length") ?? 0) > VISION_LIMITS.maxPhotos * VISION_LIMITS.maxPhotoChars + VISION_LIMITS.maxPlanChars + 8000) return fail(413, "too_large", "The photos are too large together.");
   const read = readVisionRequest(await req.json().catch(() => null));
   if (!read.ok) return fail(400, "bad_request", read.error);
@@ -37,7 +37,7 @@ export async function POST(req: Request) {
       system: VISION_SYSTEM,
       messages: [{ role: "user", content: visionUserContent(read.req) }],
     });
-    if (message.stop_reason === "refusal") return fail(422, "refused", "Claude declined to read these photos. Try other photos of the venue.");
+    if (message.stop_reason === "refusal") return fail(422, "refused", "The AI declined to read these photos. Try other photos of the venue.");
     if (message.stop_reason === "max_tokens") return fail(502, "too_long", "The answer ran out of room before it was complete. Try fewer photos or a simpler venue.");
     let json: unknown = null;
     try {
@@ -46,7 +46,7 @@ export async function POST(req: Request) {
       json = null;
     }
     const plan = ScenePlanSchema.safeParse(json);
-    if (!plan.success) return fail(502, "bad_reply", "Claude's answer could not be read as a venue.");
+    if (!plan.success) return fail(502, "bad_reply", "The AI's answer could not be read as a venue.");
     const checked = checkPlan(plan.data);
     if (!checked.ok) return fail(502, "bad_reply", checked.error);
     if (checked.dropped.length) console.warn("vision: left out", checked.dropped.join("; "));

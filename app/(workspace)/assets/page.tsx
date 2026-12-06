@@ -112,7 +112,7 @@ export default function AssetsPage() {
             </Link>
             {user.role === "admin" && (
               <Link href="/admin/hi3d" className="btn-ghost px-3 py-2 text-xs">
-                <Shield className="h-3.5 w-3.5 text-forest" /> Admin Hi3D settings
+                <Shield className="h-3.5 w-3.5 text-forest" /> Admin connections
               </Link>
             )}
           </div>

@@ -84,7 +84,7 @@ export function toolOutput(result: unknown): unknown {
     .filter((c) => c.type === "text" && typeof c.text === "string")
     .map((c) => c.text)
     .join("\n");
-  if (r?.isError) throw new Hi3dError(text || "Hi3D refused the request.", "tool");
+  if (r?.isError) throw new Hi3dError(text || "The 3D generator refused the request.", "tool");
   if (r?.structuredContent !== undefined) return r.structuredContent;
   try {
     return JSON.parse(text);
@@ -136,7 +136,7 @@ export function readQuote(x: unknown): { quoteId: string; credits: number } {
   const quoteId = findField(x, ["quote_id", "quoteId"]);
   // Hi3D sends the price as estimated_points, next to available_points (the balance), so the balance key is never read here.
   const credits = firstNumber(x, ["estimated_points", "credits", "total_credits", "estimated_credits", "cost", "price"]);
-  if (typeof quoteId !== "string" || credits === null) throw new Hi3dError("Hi3D's quote came back in a shape the app does not know.", "bad_reply");
+  if (typeof quoteId !== "string" || credits === null) throw new Hi3dError("The price came back in a shape the app does not know.", "bad_reply");
   return { quoteId, credits };
 }
 

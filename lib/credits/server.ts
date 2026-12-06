@@ -298,7 +298,7 @@ export async function saveQuoteRecord(input: {
 }): Promise<{ expiresAt: number }> {
   const credits = Math.ceil(input.credits);
   if (!Number.isFinite(credits) || credits <= 0) {
-    throw new QuotaError("Hi3D returned an invalid quote amount.", "bad_request", 400);
+    throw new QuotaError("The 3D generator returned an invalid price.", "bad_request", 400);
   }
   const now = Date.now();
   const expiresAt = now + (input.ttlMs ?? QUOTE_TTL_MS);
@@ -557,7 +557,7 @@ export async function reserveCreditsForQuote(input: {
       reservedAfter: acct.reserved,
       usedAfter: acct.used,
       availableAfter: acct.allowance - acct.reserved - acct.used,
-      reason: `Reserved ${q.credits} credits for Hi3D quote ${q.quoteId}`,
+      reason: `Reserved ${q.credits} credits for 3D quote ${q.quoteId}`,
       idempotencyKey: `job:${jobId}:reserve`,
       createdAt: now,
     });
@@ -579,7 +579,7 @@ export async function settleJob(input: {
   const now = Date.now();
   const ledgerId = newId("led");
   const eventType = input.eventType ?? "settle";
-  const reason = (input.reason ?? (input.providerTaskId ? `Settled accepted Hi3D task ${input.providerTaskId}` : "Settled Hi3D generation")).slice(0, 500);
+  const reason = (input.reason ?? (input.providerTaskId ? `Settled accepted 3D task ${input.providerTaskId}` : "Settled 3D generation")).slice(0, 500);
   const nextProviderStatus: JobProviderStatus = input.providerTaskId ? "running" : "done";
 
   if (hasDb()) {
