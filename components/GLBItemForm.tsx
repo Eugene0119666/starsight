@@ -3,6 +3,7 @@
 import { useState, type FormEvent } from "react";
 import { AssetPicker, useUpload } from "@/components/AssetPicker";
 import { Hi3dMakeModel, type Hi3dSubject } from "@/components/Hi3dMakeModel";
+import { Segmented } from "@/components/Segmented";
 import { decorPrompt } from "@/lib/hi3d/core";
 import { itemFacts } from "@/lib/hi3d/prompt";
 import { findModel, useAssets } from "@/lib/asset-store";
@@ -10,10 +11,17 @@ import { modelRefOf } from "@/lib/assets";
 import { emptyItem, PRICE_MAX_SEN, SIZE_MAX_CM, type ItemFields } from "@/lib/items";
 import { toSen } from "@/lib/quote";
 
+export type ModelSource = "photos" | "glb";
+export const MODEL_SOURCES: { v: ModelSource; label: string }[] = [
+  { v: "photos", label: "Photos or video" },
+  { v: "glb", label: "GLB file" },
+];
+
 /**
- * An item is a GLB with a name and a price; its size is read from the GLB. The GLB is uploaded, picked from Assets,
- * or made here from photos with Hi3D under "References · Hi3D" (Claude writes the description Hi3D gets,
- * components/Hi3dMakeModel). ?references on the item page opens that section.
+ * An item is a GLB with a name and a price; its size is read from the GLB. Photos or video come first (Eugene, 6 Dec):
+ * Hi3D makes the GLB from up to 4 photos or frames picked from a video (Claude writes the description Hi3D gets,
+ * components/Hi3dMakeModel). "GLB file" uploads one or picks it from Assets. An item that already has a model opens
+ * on "GLB file" unless ?references asks for the photos.
  */
 export function GLBItemForm({ initial = emptyItem(), hi3dKey = "new-item", showReferences = false, allowAssetPicker = true, onSave }: { initial?: ItemFields; hi3dKey?: string; showReferences?: boolean; allowAssetPicker?: boolean; onSave: (fields: ItemFields) => void }) {
   const assets = useAssets();
@@ -21,6 +29,8 @@ export function GLBItemForm({ initial = emptyItem(), hi3dKey = "new-item", showR
   const [price, setPrice] = useState(String(initial.priceSen / 100));
   const [model, setModel] = useState(initial.modelUrl);
   const [picking, setPicking] = useState(false);
+  const [source, setSource] = useState<ModelSource>(initial.modelUrl && !showReferences ? "glb" : "photos");
+  const formId = `item-form-${hi3dKey}`;
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const pick = (asset: NonNullable<ReturnType<typeof findModel>>) => {
@@ -59,24 +69,31 @@ export function GLBItemForm({ initial = emptyItem(), hi3dKey = "new-item", showR
 
   return (
     <>
-    <form className="space-y-4" onSubmit={submit}>
+    <form id={formId} className="space-y-4" onSubmit={submit}>
       <label className="block"><span className="label">Item name</span><input className="field" value={name} onChange={(e) => setName(e.target.value)} maxLength={60} required /></label>
       <label className="block"><span className="label">Price (MYR)</span><input className="field" type="number" min="0" max={PRICE_MAX_SEN / 100} step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} required /></label>
       <div>
-        <label className="block"><span className="label">GLB model</span><input className="field" type="file" accept=".glb,model/gltf-binary" disabled={saving || upload.busy} onChange={(e) => { void upload.upload(e.target.files, "model"); e.target.value = ""; }} /></label>
-        {allowAssetPicker && <button type="button" className="btn-ghost mt-2" disabled={saving || upload.busy} onClick={() => setPicking(true)}>Choose from Assets</button>}
-        {model && <p className="mt-2 text-sm text-muted">{selected?.name ?? model.split("/").at(-1)}</p>}
+        <p className="label">Make the 3D model from</p>
+        <Segmented<ModelSource> value={source} options={MODEL_SOURCES} onChange={setSource} />
       </div>
+      {source === "glb" && (
+        <div>
+          <label className="block"><span className="label">GLB model</span><input className="field" type="file" accept=".glb,model/gltf-binary" disabled={saving || upload.busy} onChange={(e) => { void upload.upload(e.target.files, "model"); e.target.value = ""; }} /></label>
+          {allowAssetPicker && <button type="button" className="btn-ghost mt-2" disabled={saving || upload.busy} onClick={() => setPicking(true)}>Choose from Assets</button>}
+        </div>
+      )}
       {picking && <AssetPicker kind="model" onClose={() => setPicking(false)} onPick={(asset) => { pick(asset); setPicking(false); }} />}
-      {(error || upload.error) && <p role="alert" className="text-sm text-red-400">{error || upload.error}</p>}
-      <button className="btn-primary" disabled={saving || upload.busy || !model}>{saving || upload.busy ? "Saving…" : "Save item"}</button>
     </form>
-    <details className="mt-4" open={showReferences || undefined}>
-      <summary className="cursor-pointer text-sm font-semibold">Make it from photos or video</summary>
-      <div className="mt-2">
+    {source === "photos" && (
+      <div className="mt-4">
         <Hi3dMakeModel subject={hi3dSubject(hi3dKey, { ...initial, name })} onModel={(_, asset) => pick(asset)} />
       </div>
-    </details>
+    )}
+    <div className="mt-4 space-y-2">
+      {model && <p className="text-sm text-muted">Model: {selected?.name ?? model.split("/").at(-1)}</p>}
+      {(error || upload.error) && <p role="alert" className="text-sm text-red-400">{error || upload.error}</p>}
+      <button type="submit" form={formId} className="btn-primary" disabled={saving || upload.busy || !model}>{saving || upload.busy ? "Saving…" : "Save item"}</button>
+    </div>
     </>
   );
 }
