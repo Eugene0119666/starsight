@@ -144,8 +144,22 @@ describe("POST /api/vision/scene", () => {
       req.on("data", (d) => (raw += d));
       req.on("end", () => {
         seen = { headers: req.headers, body: JSON.parse(raw) };
-        res.writeHead(answer.status, { "content-type": "application/json" });
-        res.end(JSON.stringify(answer.json));
+        const msg = answer.json as { content?: { text: string }[]; stop_reason?: string; usage?: { input_tokens: number; output_tokens: number } };
+        if (answer.status !== 200 || !(seen.body as { stream?: boolean }).stream || !msg.content) {
+          res.writeHead(answer.status, { "content-type": "application/json" });
+          res.end(JSON.stringify(answer.json));
+          return;
+        }
+        // the route streams: answer as server-sent events, the way the API does
+        const ev = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(ev("message_start", { message: { ...msg, content: [], stop_reason: null, usage: { input_tokens: msg.usage!.input_tokens, output_tokens: 1 } } }));
+        res.write(ev("content_block_start", { index: 0, content_block: { type: "text", text: "" } }));
+        res.write(ev("content_block_delta", { index: 0, delta: { type: "text_delta", text: msg.content[0]?.text ?? "" } }));
+        res.write(ev("content_block_stop", { index: 0 }));
+        res.write(ev("message_delta", { delta: { stop_reason: msg.stop_reason, stop_sequence: null }, usage: { output_tokens: msg.usage!.output_tokens } }));
+        res.write(ev("message_stop", {}));
+        res.end();
       });
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -192,19 +206,21 @@ describe("POST /api/vision/scene", () => {
     expect((await call("https://elsewhere.example")).status).toBe(403);
   });
 
-  it("asks Sonnet 5.5 for the schema with the photo, and returns the checked plan and its cost", async () => {
+  it("asks Opus 5.5 at extra-high effort, with the short prompt, for the schema with the photo, and returns the checked plan and its cost", async () => {
     process.env.ANTHROPIC_API_KEY = "test-key";
     answer = { status: 200, json: message(JSON.stringify(plan())) };
     const res = await call();
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.plan.parts).toHaveLength(7);
-    expect(json.costUsd).toBeCloseTo(0.055, 6);
-    const body = seen!.body as { model: string; fallbacks: unknown; output_config: { effort: string; format: { type: string; schema: { properties: Record<string, unknown> } } }; messages: { content: { type: string }[] }[] };
-    expect(body.model).toBe("claude-sonnet-5-5");
+    // Opus 5.5 at the app's price table: 2500 × $4 + 5000 × $20 per million tokens
+    expect(json.costUsd).toBeCloseTo(0.11, 6);
+    const body = seen!.body as { model: string; system: string; fallbacks: unknown; output_config: { effort: string; format: { type: string; schema: { properties: Record<string, unknown> } } }; messages: { content: { type: string }[] }[] };
+    expect(body.model).toBe("claude-opus-5-5");
+    expect(body.system).toContain("Recreate everything you see");
     expect(body.fallbacks).toBe("default");
     expect(String(seen!.headers["anthropic-beta"])).toContain("server-side-fallback-2026-07-01");
-    expect(body.output_config.effort).toBe("medium");
+    expect(body.output_config.effort).toBe("xhigh");
     expect(body.output_config.format.type).toBe("json_schema");
     expect(Object.keys(body.output_config.format.schema.properties)).toEqual(["width", "length", "height", "parts"]);
     expect(body.messages[0].content.some((b) => b.type === "image")).toBe(true);

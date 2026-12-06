@@ -12,6 +12,7 @@ import { ClientBrief } from "@/components/ClientBrief";
 import { seatsPerSet, tableSetCount } from "@/lib/table-sets";
 import { ItemsStep } from "@/components/ItemsStep";
 import { PhotoVenueStep } from "@/components/PhotoVenueStep";
+import { PHOTO_PREFIX } from "@/lib/venue-objects";
 import { SaveTemplateButton } from "@/components/Templates";
 import { Segmented } from "@/components/Segmented";
 import { duplicateEvent, eventStatus, getEvent, patchEvent, slugify, slugTaken, useDB, useHydrated } from "@/lib/store";
@@ -105,7 +106,19 @@ export default function EventWorkspace() {
         <div className="mt-5">
           {step === 1 && (
             <div className="space-y-5">
-              <PhotoVenueStep key={ev.id} eventId={ev.id} space={ev.space} venueName={ev.venueName} canContinue={ev.step >= 3} onBuilt={(space) => update({ space })} onContinue={() => advance(2)} />
+              <PhotoVenueStep
+                key={ev.id}
+                eventId={ev.id}
+                space={ev.space}
+                venueName={ev.venueName}
+                canContinue={ev.step >= 3}
+                items={db.items}
+                placements={ev.placements}
+                onBuilt={(space) => update({ space })}
+                // new décor from the photos: table sets flow around it again instead of keeping spots saved for the last venue
+                onObjects={(r) => update({ placements: [...ev.placements.filter((p) => !p.id.startsWith(PHOTO_PREFIX)), ...r.placements], layout: { ...ev.layout, ...r.layout, tablePlacements: undefined } })}
+                onContinue={() => advance(2)}
+              />
               <ClientBrief event={ev} update={update} />
             </div>
           )}

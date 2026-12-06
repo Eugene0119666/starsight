@@ -20,6 +20,7 @@ const PIXEL = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAA
 const sizes = { widthCm: 840, depthCm: 1450, heightCm: 368 };
 
 const hallAnswer = (over: Record<string, unknown> = {}) => ({
+  objects: [] as unknown[],
   kind: "hall",
   name: "Community hall",
   sizeNote: "The planner's measurements.",
@@ -42,6 +43,10 @@ const hallAnswer = (over: Record<string, unknown> = {}) => ({
       curtain: "#2f6b2a",
       windowCurtain: "#6a4523",
       gable: "#b9773a",
+      ceiling: "pitched",
+      floorFinish: "boards",
+      floorAccent: "#2f3a6b",
+      chandeliers: 0,
     },
     colours: { floor: "#d9a24e", line: "#f7f4ea", wall: "#bcd4e6", dado: "#e8c46c", skirting: "#f6efdd", timber: "#7a3c12", roof: "#7c3a14" },
   },
@@ -155,8 +160,22 @@ describe("POST /api/vision/pieces", () => {
       req.on("data", (d) => (raw += d));
       req.on("end", () => {
         seen = { headers: req.headers, body: JSON.parse(raw) };
-        res.writeHead(answer.status, { "content-type": "application/json" });
-        res.end(JSON.stringify(answer.json));
+        const msg = answer.json as { content?: { text: string }[]; stop_reason?: string; usage?: { input_tokens: number; output_tokens: number } };
+        if (answer.status !== 200 || !(seen.body as { stream?: boolean }).stream || !msg.content) {
+          res.writeHead(answer.status, { "content-type": "application/json" });
+          res.end(JSON.stringify(answer.json));
+          return;
+        }
+        // the route streams: answer as server-sent events, the way the API does
+        const ev = (type: string, data: object) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
+        res.writeHead(200, { "content-type": "text/event-stream" });
+        res.write(ev("message_start", { message: { ...msg, content: [], stop_reason: null, usage: { input_tokens: msg.usage!.input_tokens, output_tokens: 1 } } }));
+        res.write(ev("content_block_start", { index: 0, content_block: { type: "text", text: "" } }));
+        res.write(ev("content_block_delta", { index: 0, delta: { type: "text_delta", text: msg.content[0]?.text ?? "" } }));
+        res.write(ev("content_block_stop", { index: 0 }));
+        res.write(ev("message_delta", { delta: { stop_reason: msg.stop_reason, stop_sequence: null }, usage: { output_tokens: msg.usage!.output_tokens } }));
+        res.write(ev("message_stop", {}));
+        res.end();
       });
     });
     await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -209,18 +228,20 @@ describe("POST /api/vision/pieces", () => {
     }
   });
 
-  it("asks for the pieces schema with the photo and returns the cleaned pieces and the cost", async () => {
+  it("asks Opus 5.5 at extra-high effort for the pieces schema with the photo, and returns the cleaned pieces and the cost", async () => {
     process.env.ANTHROPIC_API_KEY = "test-key";
     answer = { status: 200, json: message(JSON.stringify(hallAnswer())) };
     const res = await call();
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.pieces.hall.pieces.windows).toBe("both");
-    expect(json.costUsd).toBeCloseTo(0.019, 6);
+    // Opus 5.5 at the app's price table: 2000 × $4 + 1500 × $20 per million tokens
+    expect(json.costUsd).toBeCloseTo(0.038, 6);
     const body = seen!.body as { model: string; system: string; output_config: { effort: string; format: { type: string; schema: { properties: Record<string, unknown> } } }; messages: { content: { type: string }[] }[] };
-    expect(body.model).toBe("claude-sonnet-5-5");
+    expect(body.model).toBe("claude-opus-5-5");
+    expect(body.output_config.effort).toBe("xhigh");
     expect(body.output_config.format.type).toBe("json_schema");
-    expect(Object.keys(body.output_config.format.schema.properties)).toEqual(["kind", "name", "sizeNote", "widthCm", "depthCm", "heightCm", "hall", "garden"]);
+    expect(Object.keys(body.output_config.format.schema.properties)).toEqual(["kind", "name", "sizeNote", "widthCm", "depthCm", "heightCm", "hall", "garden", "objects"]);
     expect(body.system).toContain("the builder does all the drawing");
     expect(body.messages[0].content.some((b) => b.type === "image")).toBe(true);
   });
@@ -233,5 +254,33 @@ describe("POST /api/vision/pieces", () => {
     const res = await call();
     expect(res.status).toBe(502);
     expect((await res.json()).message).toContain("left out the hall");
+  });
+});
+
+describe("ballroom pieces and objects", () => {
+  it("keeps a coffered carpeted hall with chandeliers and the décor seen, and drops nonsense", () => {
+    const base = hallAnswer();
+    const p = cleanPieces({
+      ...base,
+      hall: { ...base.hall, pieces: { ...base.hall.pieces, ceiling: "coffered", floorFinish: "carpet", floorAccent: "#7a1f2b", chandeliers: 40 } },
+      objects: [
+        { kind: "candelabra", name: "gold candelabra", count: 200, where: "front" },
+        { kind: "dragon", name: "x", count: 1, where: "back" },
+        { kind: "arch", name: "flower arch", count: 1, where: "nowhere" },
+      ],
+    })!;
+    expect(p.hall!.pieces).toMatchObject({ ceiling: "coffered", floorFinish: "carpet", floorAccent: "#7a1f2b", chandeliers: 12 });
+    expect(p.objects).toEqual([
+      { kind: "candelabra", name: "gold candelabra", count: 60, where: "front" },
+      { kind: "arch", name: "flower arch", count: 1, where: "centre" },
+    ]);
+  });
+
+  it("reads an old answer without the new fields as a pitched hall on boards", () => {
+    const base = hallAnswer();
+    const { ceiling: _c, floorFinish: _f, floorAccent: _a, chandeliers: _n, ...old } = base.hall.pieces as Record<string, unknown>;
+    const p = cleanPieces({ ...base, hall: { ...base.hall, pieces: old }, objects: undefined })!;
+    expect(p.hall!.pieces).toMatchObject({ ceiling: "pitched", floorFinish: "boards", chandeliers: 0 });
+    expect(p.objects).toEqual([]);
   });
 });

@@ -2,8 +2,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth/guards";
-import { CLAUDE_OFF, DAILY_LIMIT_MESSAGE, claudeFail, claudeOn, claudeSettings, fail, noStore, sameSite, takeDailyRead, textOf } from "@/lib/server/claude";
-import { ScenePlanSchema, VISION_LIMITS, VISION_SYSTEM, checkPlan, readVisionRequest, visionCost, visionUserContent } from "@/lib/vision-scene";
+import { CLAUDE_OFF, DAILY_LIMIT_MESSAGE, claudeFail, claudeOn, fail, noStore, piecesSettings, sameSite, takeDailyRead, textOf } from "@/lib/server/claude";
+import { ScenePlanSchema, VISION_LIMITS, VISION_SYSTEM, VISION_SYSTEM_SHORT, checkPlan, readVisionRequest, visionCost, visionUserContent } from "@/lib/vision-scene";
 
 /**
  * POST { photos: [{ direction, mediaType, data }] (1 to 4: front, rear, left, right), sizes: { widthCm, depthCm,
@@ -26,17 +26,20 @@ export async function POST(req: Request) {
   if (!read.ok) return fail(400, "bad_request", read.error);
   if (!(await takeDailyRead())) return fail(429, "daily_limit", DAILY_LIMIT_MESSAGE);
 
-  const { model, effort, fallbacks } = claudeSettings();
+  // Opus 5.5 at extra-high effort by default, like Detailed pieces; SCENE_PROMPT=detailed brings back the long prompt
+  const { model, effort, fallbacks } = piecesSettings();
+  const { type, schema } = betaZodOutputFormat(ScenePlanSchema);
   try {
-    // create, not parse: parse throws on the cut-off or empty text of a refusal before stop_reason can be read.
-    const message = await new Anthropic().beta.messages.create({
+    // streamed (a long think can pass the limit for one request); the schema without the helper's parser, so a refusal's
+    // empty text reaches the stop_reason check below
+    const message = await new Anthropic().beta.messages.stream({
       model,
-      max_tokens: 16000,
+      max_tokens: 32000,
       ...fallbacks,
-      output_config: { effort, format: betaZodOutputFormat(ScenePlanSchema) },
-      system: VISION_SYSTEM,
+      output_config: { effort, format: { type, schema } },
+      system: process.env.SCENE_PROMPT === "detailed" ? VISION_SYSTEM : VISION_SYSTEM_SHORT,
       messages: [{ role: "user", content: visionUserContent(read.req) }],
-    });
+    }).finalMessage();
     if (message.stop_reason === "refusal") return fail(422, "refused", "The AI declined to read these photos. Try other photos of the venue.");
     if (message.stop_reason === "max_tokens") return fail(502, "too_long", "The answer ran out of room before it was complete. Try fewer photos or a simpler venue.");
     let json: unknown = null;

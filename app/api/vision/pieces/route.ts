@@ -2,7 +2,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
 import { NextResponse } from "next/server";
 import { requireApiUser } from "@/lib/auth/guards";
-import { CLAUDE_OFF, DAILY_LIMIT_MESSAGE, claudeFail, claudeOn, claudeSettings, fail, noStore, sameSite, takeDailyRead, textOf } from "@/lib/server/claude";
+import { CLAUDE_OFF, DAILY_LIMIT_MESSAGE, claudeFail, claudeOn, fail, noStore, piecesSettings, sameSite, takeDailyRead, textOf } from "@/lib/server/claude";
 import { PIECES_MAX_CHARS, PIECES_SYSTEM, VenuePiecesSchema, checkPieces, readPiecesPrevious } from "@/lib/vision-pieces";
 import { VISION_LIMITS, readVisionRequest, visionCost, visionUserContent } from "@/lib/vision-scene";
 
@@ -10,7 +10,8 @@ import { VISION_LIMITS, readVisionRequest, visionCost, visionUserContent } from 
  * POST { photos: [{ direction, mediaType, data }] (1 to 4), sizes: { widthCm, depthCm, heightCm }, notes?, previous? +
  * change? }: Claude reads the photos and answers which coded pieces the venue has, with their sizes and colours
  * (lib/vision-pieces); with previous and change it revises that answer. The browser draws it with the kit's code.
- * Same key, model, effort and daily limit as the simple-shapes read (lib/server/claude).
+ * Same key and daily limit as the simple-shapes read; Opus 5.5 at extra-high effort by default (piecesSettings), streamed
+ * because a long think can pass the SDK's limit for a single request.
  */
 
 // a read takes about 15 to 60 seconds
@@ -27,17 +28,20 @@ export async function POST(req: Request) {
   if (!read.ok) return fail(400, "bad_request", read.error);
   if (!(await takeDailyRead())) return fail(429, "daily_limit", DAILY_LIMIT_MESSAGE);
 
-  const { model, effort, fallbacks } = claudeSettings();
+  const { model, effort, fallbacks } = piecesSettings();
+  // the schema without the helper's parser: the stream helper would throw on a refusal's empty text before
+  // stop_reason can be read, so the answer is checked below instead
+  const { type, schema } = betaZodOutputFormat(VenuePiecesSchema);
   try {
-    // create, not parse: parse throws on the cut-off or empty text of a refusal before stop_reason can be read.
-    const message = await new Anthropic().beta.messages.create({
+    // stream, not parse: parse throws on the cut-off or empty text of a refusal before stop_reason can be read.
+    const message = await new Anthropic().beta.messages.stream({
       model,
-      max_tokens: 8000,
+      max_tokens: 32000,
       ...fallbacks,
-      output_config: { effort, format: betaZodOutputFormat(VenuePiecesSchema) },
+      output_config: { effort, format: { type, schema } },
       system: PIECES_SYSTEM,
       messages: [{ role: "user", content: visionUserContent(read.req) }],
-    });
+    }).finalMessage();
     if (message.stop_reason === "refusal") return fail(422, "refused", "The AI declined to read these photos. Try other photos of the venue.");
     if (message.stop_reason === "max_tokens") return fail(502, "too_long", "The answer ran out of room before it was complete. Try again.");
     let json: unknown = null;
