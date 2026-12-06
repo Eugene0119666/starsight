@@ -19,18 +19,20 @@ import {
 import { useAuth } from "@/components/AuthProvider";
 import { BRAND } from "@/lib/styles";
 
-const nav = [
+type NavItem = { href: string; label: string; short?: string; icon: typeof LayoutGrid; match: (p: string) => boolean };
+
+const nav: NavItem[] = [
   { href: "/", label: "Overview", icon: LayoutGrid, match: (p: string) => p === "/" },
   { href: "/events", label: "Events", icon: CalendarHeart, match: (p: string) => p.startsWith("/events") },
   { href: "/assets", label: "Assets", icon: FolderOpen, match: (p: string) => p.startsWith("/assets") },
   { href: "/customers", label: "Customers", icon: Wallet, match: (p: string) => p.startsWith("/customers") },
   { href: "/credits", label: "Credits", icon: Coins, match: (p: string) => p.startsWith("/credits") },
-  { href: "/billing", label: "Plans & credits", icon: CreditCard, match: (p: string) => p.startsWith("/billing") },
+  { href: "/billing", label: "Plans & credits", short: "Plans", icon: CreditCard, match: (p: string) => p.startsWith("/billing") },
 ];
 
 /** Admins run the platform, not events: users and their credits, and the Hi3D connection. */
-const adminNav = [
-  { href: "/admin/users", label: "Users & credits", icon: Users, match: (p: string) => p.startsWith("/admin/users") },
+const adminNav: NavItem[] = [
+  { href: "/admin/users", label: "Users & credits", short: "Users", icon: Users, match: (p: string) => p.startsWith("/admin/users") },
   { href: "/admin/hi3d", label: "Connections", icon: PlugZap, match: (p: string) => p.startsWith("/admin/hi3d") },
 ];
 
@@ -142,31 +144,51 @@ export function Sidebar({ admin = false }: { admin?: boolean }) {
   );
 }
 
-/** Small top bar for phones, where the sidebar is hidden. */
+/** Top bar for phones, where the sidebar is hidden: logo, credits and sign out, then every page with its name. */
 export function MobileNav({ admin = false }: { admin?: boolean }) {
   const path = usePathname();
-  const { signOut } = useAuth();
-  const items = admin ? adminNav : nav;
+  const { credits, signOut } = useAuth();
+  const items: NavItem[] = admin ? adminNav : nav;
 
   return (
-    <div className="sticky top-0 z-20 flex items-center justify-between gap-2 border-b border-line bg-panel/95 px-4 py-3 backdrop-blur md:hidden">
-      <Logo />
-      <div className="flex items-center gap-1 overflow-x-auto">
-        {items.map(({ href, icon: Icon, match, label }) => (
-          <Link
-            key={href}
-            href={href}
-            aria-label={label}
-            aria-current={match(path) ? "page" : undefined}
-            className={`rounded-lg p-2 ${match(path) ? "bg-sage-soft text-forest" : "text-muted"}`}
-          >
-            <Icon className="h-5 w-5" />
-          </Link>
-        ))}
-        <button type="button" onClick={() => void signOut()} aria-label="Sign out" className="rounded-lg p-2 text-muted hover:text-ink">
-          <LogOut className="h-5 w-5" />
-        </button>
+    <div className="sticky top-0 z-20 border-b border-line bg-panel/95 backdrop-blur md:hidden">
+      <div className="flex items-center justify-between gap-2 px-4 pt-3">
+        <Logo />
+        <div className="flex items-center gap-1.5">
+          {!admin && (
+            <Link
+              href="/credits"
+              className="flex items-center gap-1.5 rounded-lg border border-line bg-card px-2.5 py-1.5 text-xs font-semibold tabular-nums text-forest"
+              aria-label={`${credits.available} credits left`}
+            >
+              <Coins className="h-3.5 w-3.5" />
+              {credits.available}
+            </Link>
+          )}
+          <button type="button" onClick={() => void signOut()} aria-label="Sign out" className="rounded-lg p-2 text-muted hover:text-ink">
+            <LogOut className="h-5 w-5" />
+          </button>
+        </div>
       </div>
+      <nav className="grid px-1 pb-2 pt-2" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
+        {items.map(({ href, icon: Icon, match, label, short }) => {
+          const active = match(path);
+          return (
+            <Link
+              key={href}
+              href={href}
+              aria-label={label}
+              aria-current={active ? "page" : undefined}
+              className={`flex min-w-0 flex-col items-center gap-0.5 rounded-lg py-1.5 text-[11px] leading-tight ${
+                active ? "bg-sage-soft font-semibold text-forest" : "text-muted hover:text-ink"
+              }`}
+            >
+              <Icon className="h-5 w-5" strokeWidth={1.8} />
+              <span className="w-full truncate text-center">{short ?? label}</span>
+            </Link>
+          );
+        })}
+      </nav>
     </div>
   );
 }
