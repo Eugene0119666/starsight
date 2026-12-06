@@ -3,7 +3,7 @@
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useEffect, useRef, useState } from "react";
-import { ArrowRight, Box, Camera, Copy, Download, MoveDown, Plus, RotateCw, Search, Trash2, X } from "lucide-react";
+import { ArrowRight, Box, Camera, Copy, Download, MoveDown, Plus, RotateCw, Search, Trash2, Undo2, X } from "lucide-react";
 import { FitBadge } from "@/components/FitBadge";
 import { ItemThumb, sizeText } from "@/components/ItemThumb";
 import { Segmented } from "@/components/Segmented";
@@ -59,6 +59,9 @@ export function ItemsStep({
   const [captureNote, setCaptureNote] = useState("");
   const [openShot, setOpenShot] = useState<number | null>(null);
   const [undoPlacements, setUndoPlacements] = useState<Placement[] | null>(null);
+  const history = useRef<Pick<WeddingEvent, "placements" | "layout" | "guests">[]>([]);
+  const lastChange = useRef({ key: "", at: 0 });
+  const [undoSteps, setUndoSteps] = useState(0);
   const [overlapNote, setOverlapNote] = useState<{ id: string; text: string } | null>(null);
   const [areaKey, setAreaKey] = useState<string | null>(null);
   const venue = useVenueFit(venueUrl, ev.space.widthCm);
@@ -109,8 +112,30 @@ export function ItemsStep({
     return it && !checkFit(it, ev.space, p).fits;
   }).length;
 
-  const setPlacements = (placements: Placement[]) => update({ placements });
-  const patch = (id: string, p: Partial<Placement>) => setPlacements(ev.placements.map((x) => (x.id === id ? { ...x, ...p } : x)));
+  /* Undo for the layout: a snapshot of placements, table sets and guests before each change. A drag or typing in one
+     field within 1.5 s of the last change to the same thing is one step. Last 30 steps, this visit only. */
+  const remember = (key: string) => {
+    const now = Date.now();
+    const last = lastChange.current;
+    lastChange.current = { key, at: now };
+    if (key !== "edit" && last.key === key && now - last.at < 1500) return;
+    history.current = [...history.current.slice(-29), { placements: ev.placements, layout: ev.layout, guests: ev.guests }];
+    setUndoSteps(history.current.length);
+  };
+  const undo = () => {
+    const snap = history.current.pop();
+    if (!snap) return;
+    lastChange.current = { key: "", at: 0 };
+    setUndoSteps(history.current.length);
+    setUndoPlacements(null);
+    setSelected(null);
+    update(snap);
+  };
+  const setPlacements = (placements: Placement[], key = "edit") => {
+    remember(key);
+    update({ placements });
+  };
+  const patch = (id: string, p: Partial<Placement>, key = "edit") => setPlacements(ev.placements.map((x) => (x.id === id ? { ...x, ...p } : x)), key);
 
   /** Where an item can go: inside the space, and on a venue model also on its area. */
   const placeOn = (it: Item, a: Area | null, pos: Pick<Placement, "xCm" | "zCm" | "rotationDeg">) => {
@@ -118,15 +143,16 @@ export function ItemsStep({
     const c = a ? clampToArea(footprint(it, pos.rotationDeg), a, inSpace) : inSpace;
     return { xCm: Math.round(c.xCm), zCm: Math.round(c.zCm) };
   };
-  const changeTable = (id: string, values: Partial<Placement>) => {
+  const changeTable = (id: string, values: Partial<Placement>, key = "edit") => {
+    remember(key);
     update({ layout: { ...ev.layout, tablePlacements: tables.map((entry) => {
       const next = entry.id === id ? { ...entry, ...values } : entry;
       return { ...placeOn(tableItem, platform, next), rotationDeg: next.rotationDeg };
     }) } });
   };
   const movePlacement = (id: string, xCm: number, zCm: number) => {
-    if (tables.some((entry) => entry.id === id)) changeTable(id, { xCm, zCm });
-    else patch(id, { xCm, zCm });
+    if (tables.some((entry) => entry.id === id)) changeTable(id, { xCm, zCm }, `move:${id}`);
+    else patch(id, { xCm, zCm }, `move:${id}`);
   };
   const rotatePlacement = (id: string) => {
     const entry = tables.find((table) => table.id === id);
@@ -211,6 +237,7 @@ export function ItemsStep({
     if (i < 0) return;
     const seats = seatsPerSet(ev.layout.tableShape, ev.layout.seats);
     const rest = tables.filter((_, k) => k !== i).map(({ xCm, zCm, rotationDeg }) => ({ xCm, zCm, rotationDeg }));
+    remember("edit");
     update({ guests: Math.max(0, (tables.length - 1) * seats), layout: { ...ev.layout, tablePlacements: rest } });
     setSelected(null);
   };
@@ -237,6 +264,20 @@ export function ItemsStep({
       ? `Round table, ${ev.space.widthCm} cm across`
       : `${ev.space.kind === "stage" ? "Stage wall" : venueUrl ? "Venue model" : (kit?.name ?? "Room")}, ${ev.space.widthCm} × ${ev.space.depthCm} cm`;
 
+  const undoRef = useRef(undo);
+  undoRef.current = undo;
+  /* Ctrl+Z / Cmd+Z undoes the last layout change, unless the planner is typing in a field. */
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z") return;
+      const t = e.target as HTMLElement | null;
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+      e.preventDefault();
+      undoRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
   return (
     <section className="card p-6">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -285,6 +326,9 @@ export function ItemsStep({
             <label className="flex items-center gap-1.5 text-sm">
               <input type="checkbox" checked={autoRotate} onChange={(e) => setAutoRotate(e.target.checked)} /> Auto-rotate
             </label>
+            <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={undo} disabled={undoSteps === 0} title="Undo the last change (Ctrl+Z or Cmd+Z)" aria-keyshortcuts="Control+Z Meta+Z">
+              <Undo2 className="h-3.5 w-3.5" /> Undo
+            </button>
             <button type="button" className="btn-ghost px-3 py-1.5 text-xs" onClick={capture}>
               <Camera className="h-3.5 w-3.5" /> Capture view for client
             </button>
@@ -299,7 +343,7 @@ export function ItemsStep({
                 This {platform.label.toLowerCase()} fits {room} {room === 1 ? "set" : "sets"} around the décor; {tables.length - room} more need room (fewer guests, no aisle, or a bigger area).
               </span>
             )}
-            <label className="flex items-center gap-1.5"><input type="checkbox" checked={ev.layout.aisle} onChange={(e) => update({ layout: { ...ev.layout, aisle: e.target.checked } })} /> Aisle</label>
+            <label className="flex items-center gap-1.5"><input type="checkbox" checked={ev.layout.aisle} onChange={(e) => { remember("edit"); update({ layout: { ...ev.layout, aisle: e.target.checked } }); }} /> Aisle</label>
 
           </div>
           <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
@@ -401,9 +445,9 @@ export function ItemsStep({
                       </div>
                     </div>
                     <div className="flex flex-wrap items-end gap-2 text-xs">
-                      <NumField label="Qty" value={p.qty} onChange={(v) => patch(p.id, { qty: int(v, 1, 999, p.qty) })} />
-                      <NumField label="Across (cm)" value={p.xCm} onChange={(v) => patch(p.id, { xCm: int(v, -10000, 10000, p.xCm) })} />
-                      <NumField label="Back (cm)" value={p.zCm} onChange={(v) => patch(p.id, { zCm: int(v, -10000, 10000, p.zCm) })} />
+                      <NumField label="Qty" value={p.qty} onChange={(v) => patch(p.id, { qty: int(v, 1, 999, p.qty) }, `qty:${p.id}`)} />
+                      <NumField label="Across (cm)" value={p.xCm} onChange={(v) => patch(p.id, { xCm: int(v, -10000, 10000, p.xCm) }, `x:${p.id}`)} />
+                      <NumField label="Back (cm)" value={p.zCm} onChange={(v) => patch(p.id, { zCm: int(v, -10000, 10000, p.zCm) }, `z:${p.id}`)} />
                       <label className="flex flex-col gap-1">
                         <span className="text-muted">Tint</span>
                         <span className="flex items-center gap-1">
@@ -411,7 +455,7 @@ export function ItemsStep({
                             type="color"
                             aria-label={`Tint ${it.name}`}
                             value={p.tint ?? it.colours[0] ?? "#948e82"}
-                            onChange={(e) => patch(p.id, { tint: e.target.value })}
+                            onChange={(e) => patch(p.id, { tint: e.target.value }, `tint:${p.id}`)}
                             className="h-8 w-9 cursor-pointer rounded-md border border-line bg-canvas"
                           />
                           {p.tint && (

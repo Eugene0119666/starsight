@@ -9,6 +9,7 @@ import {
   cleanName,
   isGlb,
   modelRefOf,
+  tidyAssets,
   type Asset,
   type AssetKind,
 } from "./assets";
@@ -330,6 +331,15 @@ export async function setAssetVenuePriceForUser(userId: string, assetId: string,
 }
 
 export async function listAssetsForUser(userId: string): Promise<Asset[]> {
+  const ws = await getWorkspaceForUser(userId);
+  const used = new Set<string>([
+    ...ws.events.map((e) => e.space.venueModel).filter((v): v is string => typeof v === "string"),
+    ...ws.items.map((i) => i.modelUrl).filter((v): v is string => typeof v === "string"),
+  ]);
+  return tidyAssets(await listStoredAssets(userId), used);
+}
+
+async function listStoredAssets(userId: string): Promise<Asset[]> {
   if (hasDb()) {
     const sql = await db();
     const rows = (await sql`
