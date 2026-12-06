@@ -2,10 +2,8 @@
 
 import dynamic from "next/dynamic";
 import { useState } from "react";
-import { Check, ChevronDown } from "lucide-react";
-import { Hi3dMakeModel, venueSubject } from "@/components/Hi3dMakeModel";
-import { Segmented } from "@/components/Segmented";
-import { SceneFromPhotos, type VisionMode } from "@/components/SceneFromPhotos";
+import { Check } from "lucide-react";
+import { SceneFromPhotos } from "@/components/SceneFromPhotos";
 import Link from "next/link";
 import type { Item, Layout, Placement, Space } from "@/lib/types";
 import { kitOf, piecesSpace } from "@/lib/venue-kit";
@@ -38,19 +36,13 @@ export function sizeProblem(s: Sizes): string | null {
   return null;
 }
 
-const MODES: { v: VisionMode; label: string }[] = [
-  { v: "pieces", label: "Detailed pieces" },
-  { v: "shapes", label: "Simple shapes" },
-];
-
 /**
  * Step 1 of Jinyang's event flow: the venue from photos. The planner types the measured sizes and adds a front photo
- * (and back, left and right if they have them); Claude vision reads the photos (components/SceneFromPhotos). With
- * "Detailed pieces" Claude picks the venue's coded pieces and colours and the kit's code draws them
- * (lib/vision-pieces); "Simple shapes" builds the venue from boxes, cylinders and spheres as a GLB. Either way the
- * planner can change it in words ("Change it") or read the photos again. Replaces the first version, which laid the
- * photos flat on the walls. "Generate with Hi3D" (from Jinyang's version) makes the venue as one Hi3D model instead;
- * Claude writes the description Hi3D gets, at the measured size.
+ * (and back, left and right if they have them); Claude vision reads the photos (components/SceneFromPhotos), picks the
+ * venue's coded pieces and colours, and the kit's code draws them (lib/vision-pieces). The planner can change it in
+ * words ("Change it") or read the photos again. Detailed pieces is the only venue build planners see (Eugene, 6 Dec):
+ * Simple shapes and the Hi3D venue model are no longer offered here; Hi3D stays for vendor items in Assets. An event
+ * that already has a model venue still shows it until the photos are read.
  */
 export function PhotoVenueStep({ eventId, space, venueName, canContinue, items, placements, guests, layout, onBuilt, onObjects, onContinue }: {
   eventId: string;
@@ -72,7 +64,6 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, items, 
   const model = venueModelOf(space);
   const kit = kitOf(space);
   const built = Boolean(model || kit);
-  const [mode, setMode] = useState<VisionMode>(model ? "shapes" : "pieces");
   const [sizes, setSizes] = useState<Sizes>(() => ({
     depthCm: built || canContinue ? String(space.depthCm / 100) : "",
     widthCm: built || canContinue ? String(space.widthCm / 100) : "",
@@ -111,16 +102,12 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, items, 
           </label>
         ))}
       </div>
-      <div className="mt-4 flex flex-wrap items-center gap-3">
-        <Segmented<VisionMode> value={mode} options={MODES} onChange={setMode} />
-        <span className="text-xs text-muted">{mode === "pieces" ? "StarSight AI picks the stage, curtains, windows, roof, lights and colours, then draws them in detail." : "StarSight AI builds the venue from simple 3D shapes and saves it to Assets."}</span>
-      </div>
+      <p className="mt-4 text-xs text-muted">StarSight AI picks the stage, curtains, windows, ceiling, lights and colours, then draws them in detail.</p>
       <SceneFromPhotos
-        key={mode}
         draftKey={eventId}
         sp={typed}
         name={venueName}
-        mode={mode}
+        mode="pieces"
         disabledReason={sizeProblem(sizes)}
         onPieces={(p) => {
           const next = piecesSpace(p);
@@ -142,12 +129,6 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, items, 
           const r = objectsToPlacements(seen, items, next, draw);
           onObjects(r);
           setSeenNote(seen.length ? r : null);
-        }}
-        onBuilt={(ref) => {
-          onBuilt({ kind: "room", ...cm(sizes), kit: null, pieces: null, venueModel: ref });
-          // The shapes venue draws the décor itself, so items from an earlier read would stand twice.
-          if (fromPhotos.length) onObjects({ placements: [], layout: {}, added: [], missing: [], drawn: [], tablesSeen: 0 });
-          setSeenNote(null);
         }}
       />
       {built && (
@@ -173,21 +154,6 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, items, 
         </div>
       )}
       {kit && <p className="mt-2 text-xs text-muted">{kit.about} {kit.sizeNote}</p>}
-      <details className="group mt-5 border-t border-line pt-4">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-sm font-semibold text-ink">
-          Generate a full 3D model instead (uses credits) <ChevronDown className="h-4 w-4 text-muted transition group-open:rotate-180" />
-        </summary>
-        <div className="mt-3">
-          {complete ? (
-            <Hi3dMakeModel
-              subject={venueSubject(eventId, venueName, typed)}
-              onModel={(ref) => onBuilt({ kind: "room", ...cm(sizes), kit: null, pieces: null, venueModel: ref })}
-            />
-          ) : (
-            <p className="text-sm text-muted">{sizeProblem(sizes)}</p>
-          )}
-        </div>
-      </details>
       {(built || canContinue) && <button type="button" className="btn-primary mt-4" onClick={onContinue}>Continue to layout</button>}
     </section>
   );
