@@ -1,14 +1,42 @@
 import type { BudgetLine, Item, WeddingEvent } from "./types";
 import { itemQuote } from "./quote";
+import { CHAIR_STYLES, chairStyleOf, tableSetCount, tableSetLabel } from "./table-sets";
+
+/** Id of the quote line that follows the table sets (shape, chairs, chair style and how many). */
+export const TABLE_SETS_LINE = "table-sets";
+
+/** The table sets as a quote line: how many sets, their wording, and a placeholder rental per set for the chair style. */
+export function tableSetsLine(e: Pick<WeddingEvent, "guests" | "layout">): BudgetLine {
+  return {
+    id: TABLE_SETS_LINE, category: "Furniture", item: tableSetLabel(e.layout), vendor: "",
+    qty: tableSetCount(e.guests, e.layout.tableShape, e.layout.seats), unitCost: chairStyleOf(e.layout.chairStyle).setRm, status: "Estimate",
+  };
+}
+
+/**
+ * Keeps the table sets line in step with the layout: its wording and count always, and its price when it is still a
+ * placeholder (one of the chair styles' estimates). A price the planner typed stays. Returns null when nothing changes.
+ */
+export function syncTableSetsLine(e: Pick<WeddingEvent, "guests" | "layout" | "lines">): BudgetLine[] | null {
+  const i = e.lines.findIndex((l) => l.id === TABLE_SETS_LINE);
+  if (i < 0) return null;
+  const line = e.lines[i];
+  const want = tableSetsLine(e);
+  const placeholder = CHAIR_STYLES.some((c) => c.setRm === line.unitCost);
+  const next = { ...line, item: want.item, qty: want.qty, unitCost: placeholder ? want.unitCost : line.unitCost };
+  if (next.item === line.item && next.qty === line.qty && next.unitCost === line.unitCost) return null;
+  return e.lines.map((l, k) => (k === i ? next : l));
+}
 
 const id = () => Math.random().toString(36).slice(2, 9);
 
 /** Starting estimate lines. Every figure is a placeholder until a vendor quotes. */
 export function defaultLines(e: Pick<WeddingEvent, "guests" | "venueType" | "layout">): BudgetLine[] {
-  const tables = Math.ceil(e.guests / 10);
+  const tables = tableSetCount(e.guests, e.layout.tableShape, e.layout.seats);
   const lines: BudgetLine[] = [
     { id: id(), category: "Venue", item: "Venue rental", vendor: "", qty: 1, unitCost: e.venueType === "Dewan" ? 3000 : e.venueType === "Ballroom" ? 12000 : 6000, status: "Estimate" },
     { id: id(), category: "Catering", item: "Catering per guest", vendor: "", qty: e.guests, unitCost: 55, status: "Estimate" },
+    tableSetsLine(e),
     {
       id: id(),
       category: "Decor",

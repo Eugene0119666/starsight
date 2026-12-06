@@ -21,7 +21,7 @@ import { totals } from "@/lib/budget";
 import { styleOf } from "@/lib/styles";
 import { GLBItemForm } from "@/components/GLBItemForm";
 import { createItem } from "@/lib/store";
-import { seatsPerSet, tablePlacements, tableRoom, tableSetItem } from "@/lib/table-sets";
+import { layoutTableItem, seatsPerSet, tablePlacements, tableRoom } from "@/lib/table-sets";
 import { kitOf } from "@/lib/venue-kit";
 import { areaCentre, areaFor, clampToArea, venueModelOf, type Area, type VenueFit } from "@/lib/venue-model";
 
@@ -67,7 +67,7 @@ export function ItemsStep({
   const area = fit ? areaFor(fit.areas, areaKey) : null;
   const scene = useRef<ItemSceneHandle>(null);
   const platform = area ?? defaultPlatform(ev.space, kitOf(ev.space)?.type === "garden");
-  const tableItem = tableSetItem(ev.layout.tableShape);
+  const tableItem = layoutTableItem(ev.layout);
   /* table sets fill the floor around the décor already placed there, and the floor has room for so many */
   const areaKeyOf = (p: Placement) => (fit ? areaFor(fit.areas, p.area)?.key : null) ?? p.area ?? platform.key;
   const decor = shapesFor(ev.placements.map((p) => ({ ...p, area: areaKeyOf(p) })), new Map(items.map((i) => [i.id, i])))
@@ -210,7 +210,7 @@ export function ItemsStep({
   const removeTable = (id: string) => {
     const i = tables.findIndex((t) => t.id === id);
     if (i < 0) return;
-    const seats = seatsPerSet(ev.layout.tableShape);
+    const seats = seatsPerSet(ev.layout.tableShape, ev.layout.seats);
     const rest = tables.filter((_, k) => k !== i).map(({ xCm, zCm, rotationDeg }) => ({ xCm, zCm, rotationDeg }));
     update({ guests: Math.max(0, (tables.length - 1) * seats), layout: { ...ev.layout, tablePlacements: rest } });
     setSelected(null);

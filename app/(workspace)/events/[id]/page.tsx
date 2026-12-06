@@ -17,7 +17,7 @@ import { SaveTemplateButton } from "@/components/Templates";
 import { Segmented } from "@/components/Segmented";
 import { duplicateEvent, eventStatus, getEvent, patchEvent, slugify, slugTaken, useDB, useHydrated } from "@/lib/store";
 import { useAuth } from "@/components/AuthProvider";
-import { defaultLines, newLine, rm, totals } from "@/lib/budget";
+import { TABLE_SETS_LINE, defaultLines, newLine, rm, syncTableSetsLine, tableSetsLine, totals } from "@/lib/budget";
 import { checkFit } from "@/lib/fit";
 import { fmtSen, itemQuote, toSen } from "@/lib/quote";
 import { LANGS, clientMessage, whatsappLink, type Lang } from "@/lib/messages";
@@ -65,8 +65,8 @@ export default function EventWorkspace() {
   const update = (patch: Partial<WeddingEvent>) => patchEvent(ev.id, patch);
   const advance = (to: 2 | 3) => {
     const savedStep = to === 2 ? 3 : 5;
-    const seats = seatsPerSet(ev.layout.tableShape);
-    const guests = Math.min(Math.floor(1000 / seats), tableSetCount(ev.guests, ev.layout.tableShape)) * seats;
+    const seats = seatsPerSet(ev.layout.tableShape, ev.layout.seats);
+    const guests = Math.min(Math.floor(1000 / seats), tableSetCount(ev.guests, ev.layout.tableShape, ev.layout.seats)) * seats;
     update({ step: Math.max(ev.step, savedStep) as Step, ...(to === 2 ? { guests } : {}) });
     setStep(to);
   };
@@ -168,6 +168,14 @@ function BudgetStep({ ev, items, update, sync }: Omit<StepProps, "next"> & { ite
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /* the table sets line follows the table, chairs and guest count chosen in the brief */
+  useEffect(() => {
+    const synced = syncTableSetsLine(ev);
+    if (synced) update({ lines: synced });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ev.guests, ev.layout.tableShape, ev.layout.seats, ev.layout.chairStyle, ev.lines]);
+  const hasTableLine = ev.lines.some((l) => l.id === TABLE_SETS_LINE);
+
   const over = t.remaining !== null && t.remaining < 0;
   const seg = (v: number) => (t.total > 0 ? `${(v / Math.max(t.total, ev.budget ?? 0)) * 100}%` : "0%");
 
@@ -258,6 +266,11 @@ function BudgetStep({ ev, items, update, sync }: Omit<StepProps, "next"> & { ite
           <button className="btn-ghost py-2" onClick={() => update({ lines: [...ev.lines, newLine()] })}>
             <Plus className="h-4 w-4" /> Add line
           </button>
+          {!hasTableLine && (
+            <button className="btn-ghost py-2" onClick={() => update({ lines: [...ev.lines, tableSetsLine(ev)] })}>
+              <Plus className="h-4 w-4" /> Add table sets
+            </button>
+          )}
           <button className="btn-ghost py-2" onClick={() => update({ lines: defaultLines(ev) })}>
             <RotateCcw className="h-4 w-4" /> Reset to estimate
           </button>

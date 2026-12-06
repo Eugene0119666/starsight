@@ -1,19 +1,59 @@
-import type { Item, Layout, Placement, TableShape } from "./types";
+import type { ChairStyle, Item, Layout, Placement, TableShape } from "./types";
 import { areaCentre, clampToArea, type Area } from "./venue-model";
 import { depth, shapeOf, type Shape } from "./overlap";
 
 export const TABLE_SET_ID = "layout-table-set";
-export const seatsPerSet = (shape: TableShape) => shape === "long" ? 12 : 10;
-export const tableSetCount = (guests: number, shape: TableShape) => Math.ceil(Math.max(0, Math.min(1000, guests)) / seatsPerSet(shape));
 
-export function tableSetItem(shape: TableShape): Item {
+/** Chairs a table set can have, per table shape. The first default is the usual one. */
+export const SEAT_OPTIONS: Record<TableShape, number[]> = { round: [8, 10, 12], long: [8, 10, 12, 14] };
+const DEFAULT_SEATS: Record<TableShape, number> = { round: 10, long: 12 };
+
+/**
+ * Chair styles. setRm is a placeholder rental estimate for one table set (table, cloth and its chairs) used for the
+ * starting quote line; the planner replaces it with the vendor's price.
+ */
+export const CHAIR_STYLES: { id: ChairStyle; name: string; colour: string; setRm: number }[] = [
+  { id: "banquet", name: "Banquet chairs with covers", colour: "#efe8da", setRm: 80 },
+  { id: "chiavari", name: "Gold Chiavari chairs", colour: "#c9a24a", setRm: 150 },
+  { id: "crossback", name: "Wooden cross-back chairs", colour: "#8a6a4a", setRm: 180 },
+];
+export const chairStyleOf = (id: ChairStyle | undefined) => CHAIR_STYLES.find((c) => c.id === id) ?? CHAIR_STYLES[0];
+
+/** Tablecloth colour of every table set. */
+const CLOTH = "#e2d4bb";
+
+export const seatsPerSet = (shape: TableShape, seats?: number) =>
+  seats !== undefined && SEAT_OPTIONS[shape].includes(seats) ? seats : DEFAULT_SEATS[shape];
+export const tableSetCount = (guests: number, shape: TableShape, seats?: number) =>
+  Math.ceil(Math.max(0, Math.min(1000, guests)) / seatsPerSet(shape, seats));
+
+/** Round table radius (m) for its chairs, and the long table's length (m): 53 cm a chair along each side. */
+export const roundTableRadius = (seats: number) => (seats <= 8 ? 0.76 : seats <= 10 ? 0.91 : 1.07);
+export const longTableLength = (seats: number) => Math.ceil(seats / 2) * 0.53 + 0.04;
+
+export function tableSetItem(shape: TableShape, seats?: number, chairStyle?: ChairStyle): Item {
+  const n = seatsPerSet(shape, seats);
+  const chair = chairStyleOf(chairStyle);
+  const widthCm = shape === "long"
+    ? Math.round((longTableLength(n) + 0.63) * 100)
+    : Math.round(2 * (roundTableRadius(n) + 0.26 + 0.22) * 100) + 17;
   return {
-    id: TABLE_SET_ID, name: shape === "long" ? "Rectangle table + 12 chairs" : "Round table + 10 chairs",
+    id: TABLE_SET_ID, name: `${shape === "long" ? "Rectangle" : "Round"} table + ${n} chairs`,
     vendor: "", category: shape === "long" ? "Rectangle table set" : "Round table set",
-    widthCm: shape === "long" ? 385 : 295, depthCm: shape === "long" ? 225 : 295, heightCm: 95,
-    priceSen: 0, priceUnit: "rent", colours: ["#e2d4bb"], photo: null, modelUrl: null,
-    status: "approved", note: "", createdAt: 0, reviewedAt: null,
+    widthCm, depthCm: shape === "long" ? 225 : widthCm, heightCm: 95,
+    priceSen: 0, priceUnit: "rent", colours: [CLOTH, chair.colour], photo: null, modelUrl: null,
+    status: "approved", note: chair.name, createdAt: 0, reviewedAt: null,
   };
+}
+
+/** The table set item for an event's layout. */
+export const layoutTableItem = (layout: Pick<Layout, "tableShape" | "seats" | "chairStyle">) =>
+  tableSetItem(layout.tableShape, layout.seats, layout.chairStyle);
+
+/** Quote wording for the table sets, e.g. "Round table + 10 gold Chiavari chairs". */
+export function tableSetLabel(layout: Pick<Layout, "tableShape" | "seats" | "chairStyle">): string {
+  const chair = chairStyleOf(layout.chairStyle).name;
+  return `${layout.tableShape === "long" ? "Rectangle" : "Round"} table + ${seatsPerSet(layout.tableShape, layout.seats)} ${chair.charAt(0).toLowerCase()}${chair.slice(1)}`;
 }
 
 /** Gap kept between an automatically placed table set and the décor already standing there (pelamin, arch, stands). */
@@ -57,7 +97,7 @@ function freeCells(layout: Layout, area: Area, item: Item, keepClear: Shape[], u
 }
 
 /** How many table sets fit on the area around the décor, with the usual spacing. */
-export function tableRoom(layout: Layout, area: Area, item = tableSetItem(layout.tableShape), keepClear: Shape[] = []): number {
+export function tableRoom(layout: Layout, area: Area, item = layoutTableItem(layout), keepClear: Shape[] = []): number {
   return freeCells(layout, area, item, keepClear).cells.length;
 }
 
@@ -66,8 +106,8 @@ export function tableRoom(layout: Layout, area: Area, item = tableSetItem(layout
  * around the décor in keepClear. Sets that find no free cell are pushed to the front edge (they overlap, and the
  * overlap check says so).
  */
-export function tablePlacements(layout: Layout, guests: number, area: Area, item = tableSetItem(layout.tableShape), keepClear: Shape[] = []): Placement[] {
-  const count = tableSetCount(guests, layout.tableShape);
+export function tablePlacements(layout: Layout, guests: number, area: Area, item = layoutTableItem(layout), keepClear: Shape[] = []): Placement[] {
+  const count = tableSetCount(guests, layout.tableShape, layout.seats);
   const { cells, last, cellAt } = freeCells(layout, area, item, keepClear, count);
   return Array.from({ length: count }, (_, i) => {
     const saved = layout.tablePlacements?.[i];

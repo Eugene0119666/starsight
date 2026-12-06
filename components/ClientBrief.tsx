@@ -2,19 +2,23 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import type { TableShape, WeddingEvent } from "@/lib/types";
-import { seatsPerSet, tableSetCount } from "@/lib/table-sets";
+import type { ChairStyle, Layout, TableShape, WeddingEvent } from "@/lib/types";
+import { CHAIR_STYLES, SEAT_OPTIONS, chairStyleOf, seatsPerSet, tableSetCount } from "@/lib/table-sets";
 import { fmtDate } from "@/components/EventCards";
 import { rm } from "@/lib/budget";
 
 export function ClientBrief({ event, update }: { event: WeddingEvent; update: (patch: Partial<WeddingEvent>) => void }) {
   const [preview, setPreview] = useState(false);
-  const seats = seatsPerSet(event.layout.tableShape);
-  const count = Math.min(Math.floor(1000 / seats), tableSetCount(event.guests, event.layout.tableShape));
-  function setShape(shape: TableShape) {
-    const nextSeats = seatsPerSet(shape);
+  const { tableShape, seats: chosenSeats } = event.layout;
+  const seats = seatsPerSet(tableShape, chosenSeats);
+  const count = Math.min(Math.floor(1000 / seats), tableSetCount(event.guests, tableShape, chosenSeats));
+  /** A new table shape or chair count keeps the number of table sets, so the guest count follows the seats. */
+  function setSets(next: Partial<Pick<Layout, "tableShape" | "seats">>) {
+    const shape = next.tableShape ?? tableShape;
+    const wanted = "seats" in next ? next.seats : chosenSeats;
+    const nextSeats = seatsPerSet(shape, wanted);
     update({
-      layout: { ...event.layout, tableShape: shape },
+      layout: { ...event.layout, tableShape: shape, seats: nextSeats },
       guests: Math.min(Math.floor(1000 / nextSeats), count) * nextSeats,
     });
   }
@@ -43,10 +47,24 @@ export function ClientBrief({ event, update }: { event: WeddingEvent; update: (p
         <label><span className="label">Venue name</span><input className="field" value={event.venueName} onChange={(e) => update({ venueName: e.target.value })} /></label>
         <label><span className="label">Client budget (MYR)</span><input className="field" type="number" min={0} step=".01" value={event.budget ?? ""} onChange={(e) => update({ budget: e.target.value === "" ? null : Math.max(0, Number(e.target.value)) })} /></label>
         <div>
-          <label className="label" htmlFor="table-set-shape">Table and chairs</label>
-          <select id="table-set-shape" className="field" value={event.layout.tableShape} onChange={(e) => setShape(e.target.value === "long" ? "long" : "round")}>
-            <option value="round">Round table + 10 chairs</option>
-            <option value="long">Rectangle table + 12 chairs</option>
+          <label className="label" htmlFor="table-set-shape">Table</label>
+          <select id="table-set-shape" className="field" value={tableShape}
+            onChange={(e) => { const shape: TableShape = e.target.value === "long" ? "long" : "round"; setSets({ tableShape: shape, seats: SEAT_OPTIONS[shape].includes(seats) ? seats : undefined }); }}>
+            <option value="round">Round table</option>
+            <option value="long">Rectangle table</option>
+          </select>
+        </div>
+        <div>
+          <label className="label" htmlFor="table-set-seats">Chairs per table</label>
+          <select id="table-set-seats" className="field" value={seats} onChange={(e) => setSets({ seats: Number(e.target.value) })}>
+            {SEAT_OPTIONS[tableShape].map((n) => <option key={n} value={n}>{n} chairs</option>)}
+          </select>
+        </div>
+        <div>
+          <label className="label" htmlFor="table-set-chairs">Chair style</label>
+          <select id="table-set-chairs" className="field" value={chairStyleOf(event.layout.chairStyle).id}
+            onChange={(e) => update({ layout: { ...event.layout, chairStyle: e.target.value as ChairStyle } })}>
+            {CHAIR_STYLES.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </div>
         <div>
