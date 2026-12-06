@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { GOOGLE_BINDING_COOKIE, GoogleOAuthError, completeGoogleAuth } from "@/lib/auth/google";
 import { SESSION_COOKIE_NAME, clearSessionCookieOptions, createSession, sessionCookieOptions } from "@/lib/auth/session";
 import { UserAccessError, upsertGoogleUser } from "@/lib/auth/users";
+import { grantSignupCredits } from "@/lib/credits/server";
 import { isHttpsRequest, publicOrigin, safeNextPath } from "@/lib/server/origin";
 
 /**
@@ -39,7 +40,9 @@ export async function GET(req: NextRequest) {
   try {
     const callbackUrl = new URL(`/api/auth/google/callback${req.nextUrl.search}`, origin);
     const { identity, nextPath } = await completeGoogleAuth(callbackUrl, state, bindingToken);
-    const { user } = await upsertGoogleUser(identity);
+    const { user, created } = await upsertGoogleUser(identity);
+    // A new planner starts on the Free plan with its one-time credits.
+    if (created && user.role === "planner" && user.status === "active") await grantSignupCredits(user.id);
 
     if (user.status === "suspended") {
       const res = failRedirect("suspended");

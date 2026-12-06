@@ -53,6 +53,7 @@ export function db(): Promise<NeonQueryFunction<false, false>> {
     )`;
     await sql`CREATE INDEX IF NOT EXISTS pd_users_email_idx ON pd_users (lower(email))`;
     await sql`ALTER TABLE pd_users ADD COLUMN IF NOT EXISTS studio_name text`;
+    await sql`ALTER TABLE pd_users ADD COLUMN IF NOT EXISTS plan text NOT NULL DEFAULT 'free'`;
 
     await sql`CREATE TABLE IF NOT EXISTS pd_sessions (
       id text PRIMARY KEY,

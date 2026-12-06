@@ -4,6 +4,7 @@ import { db, hasDb } from "../server/db";
 import { readLocalState, withLocalState, type StoredUser } from "../server/local-state";
 import { revokeAllUserSessions } from "./session";
 import type { AdminUserSummary, AuthUser, UserRole, UserStatus } from "./types";
+import { isPlanId, type PlanId } from "../billing";
 
 /**
  * Verified Google identity persistence, initial admin bootstrap, and admin user management.
@@ -279,6 +280,7 @@ export async function listUsersForAdmin(): Promise<AdminUserSummary[]> {
         u.status,
         u.created_at,
         u.last_login_at,
+        u.plan,
         COALESCE(c.allowance, 0) AS allowance,
         COALESCE(c.reserved, 0) AS reserved,
         COALESCE(c.used, 0) AS used,
@@ -297,6 +299,7 @@ export async function listUsersForAdmin(): Promise<AdminUserSummary[]> {
       status: UserStatus;
       created_at: string;
       last_login_at: string;
+      plan: string | null;
       allowance: number;
       reserved: number;
       used: number;
@@ -318,6 +321,7 @@ export async function listUsersForAdmin(): Promise<AdminUserSummary[]> {
         status: r.status,
         createdAt: Number(r.created_at),
         lastLoginAt: Number(r.last_login_at),
+        plan: isPlanId(r.plan) ? r.plan : "free",
         credits: {
           allowance,
           reserved,
@@ -340,6 +344,7 @@ export async function listUsersForAdmin(): Promise<AdminUserSummary[]> {
         const userJobs = jobs.filter((j) => j.userId === u.id);
         return {
           ...toAuthUser(u),
+          plan: u.plan ?? "free",
           credits: {
             allowance: acct.allowance,
             reserved: acct.reserved,
@@ -492,4 +497,34 @@ export async function updateUserAccess(input: {
     await revokeAllUserSessions(targetUserId);
   }
   return updated;
+}
+
+/** The plan an admin set for this user (free when none was set or the user is unknown). */
+export async function getUserPlan(userId: string): Promise<PlanId> {
+  if (hasDb()) {
+    const sql = await db();
+    const rows = (await sql`SELECT plan FROM pd_users WHERE id = ${userId}`) as { plan: string | null }[];
+    return isPlanId(rows[0]?.plan) ? rows[0]!.plan as PlanId : "free";
+  }
+  return readLocalState((s) => s.users[userId]?.plan ?? "free");
+}
+
+/** Admin action: set a user's plan. Credits are added separately, through the ledger. */
+export async function setUserPlan(input: { targetUserId: string; plan: unknown }): Promise<PlanId> {
+  if (!isPlanId(input.plan)) throw new UserAccessError("Plan must be free, pro, max or ultra.", "bad_request", 400);
+  const plan = input.plan;
+  const now = Date.now();
+  if (hasDb()) {
+    const sql = await db();
+    const rows = (await sql`UPDATE pd_users SET plan = ${plan}, updated_at = ${now} WHERE id = ${input.targetUserId} RETURNING id`) as unknown[];
+    if (!rows.length) throw new UserAccessError("User not found.", "not_found", 404);
+    return plan;
+  }
+  return withLocalState((s) => {
+    const u = s.users[input.targetUserId];
+    if (!u) throw new UserAccessError("User not found.", "not_found", 404);
+    u.plan = plan;
+    u.updatedAt = now;
+    return plan;
+  });
 }

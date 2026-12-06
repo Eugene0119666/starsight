@@ -5,6 +5,7 @@ import { Ban, CheckCircle2, Coins, Loader2, RefreshCw, Shield, Users } from "luc
 import { useAuth } from "@/components/AuthProvider";
 import { TopBar } from "@/components/TopBar";
 import type { AdminUserSummary, CreditLedgerEntry, Hi3dJobRecord, UserRole, UserStatus } from "@/lib/auth/types";
+import { PLANS, planOf, type PlanId } from "@/lib/billing";
 
 const fmtTime = (ms: number) => new Date(ms).toLocaleString("en-MY", { dateStyle: "medium", timeStyle: "short" });
 
@@ -116,6 +117,7 @@ export function AdminUsersClient() {
                   <th className="px-4 py-2.5 font-semibold">User</th>
                   <th className="px-4 py-2.5 font-semibold">Role</th>
                   <th className="px-4 py-2.5 font-semibold">Status</th>
+                  <th className="px-4 py-2.5 font-semibold">Plan</th>
                   <th className="px-4 py-2.5 text-right font-semibold">Allocation</th>
                   <th className="px-4 py-2.5 text-right font-semibold">Available</th>
                   <th className="px-4 py-2.5 text-right font-semibold">Reserved</th>
@@ -127,7 +129,7 @@ export function AdminUsersClient() {
               <tbody>
                 {users.length === 0 ? (
                   <tr>
-                    <td colSpan={9} className="px-4 py-6 text-center text-muted">
+                    <td colSpan={10} className="px-4 py-6 text-center text-muted">
                       {loading ? "Loading users…" : "No users registered yet."}
                     </td>
                   </tr>
@@ -151,6 +153,33 @@ export function AdminUsersClient() {
                           <span className={`text-xs font-semibold capitalize ${u.status === "active" ? "text-emerald-300" : "text-red-300"}`}>
                             {u.status}
                           </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <PlanPicker
+                            user={u}
+                            busy={busy}
+                            onSet={async (plan, addCredits) => {
+                              setBusyId(u.id);
+                              setBanner(null);
+                              try {
+                                const r = await fetch(`/api/admin/users/${encodeURIComponent(u.id)}/plan`, {
+                                  method: "PUT",
+                                  headers: { "Content-Type": "application/json" },
+                                  body: JSON.stringify({ plan, addCredits }),
+                                });
+                                const b = (await r.json().catch(() => null)) as { message?: string } | null;
+                                if (!r.ok) throw new Error(b?.message ?? "Could not change the plan.");
+                                const p = planOf(plan);
+                                setBanner({ text: `${u.email} is now on ${p.name}${addCredits && p.credits ? `, ${p.credits.toLocaleString("en-MY")} credits added` : ""}.`, bad: false });
+                                await load();
+                                if (u.id === me.id) void refreshCredits();
+                              } catch (e) {
+                                setBanner({ text: e instanceof Error ? e.message : "Could not change the plan.", bad: true });
+                              } finally {
+                                setBusyId(null);
+                              }
+                            }}
+                          />
                         </td>
                         <td className="px-4 py-3 text-right tabular-nums">{u.credits.allowance}</td>
                         <td className="px-4 py-3 text-right font-semibold tabular-nums text-forest">{u.credits.available}</td>
@@ -404,6 +433,35 @@ function Stat({ label, value }: { label: string; value: string }) {
     <div className="card p-4">
       <div className="text-xs text-muted">{label}</div>
       <div className="mt-1 text-xl font-bold tabular-nums">{value}</div>
+    </div>
+  );
+}
+
+/** The user's plan, and a picker to change it. Adding the plan's credits is a separate tick, on by default. */
+function PlanPicker({ user, busy, onSet }: { user: AdminUserSummary; busy: boolean; onSet: (plan: PlanId, addCredits: boolean) => void }) {
+  const [plan, setPlan] = useState<PlanId>(user.plan);
+  const [addCredits, setAddCredits] = useState(true);
+  const p = planOf(plan);
+  const changed = plan !== user.plan;
+  return (
+    <div className="min-w-[150px] space-y-1.5">
+      <select className="field py-1 text-xs" aria-label={`Plan for ${user.email}`} value={plan} disabled={busy} onChange={(e) => setPlan(e.target.value as PlanId)}>
+        {PLANS.map((x) => (
+          <option key={x.id} value={x.id}>{x.name}</option>
+        ))}
+      </select>
+      {changed && (
+        <>
+          {p.credits > 0 && (
+            <label className="flex items-center gap-1.5 text-[11px] text-muted">
+              <input type="checkbox" checked={addCredits} onChange={(e) => setAddCredits(e.target.checked)} /> Add {p.credits.toLocaleString("en-MY")} credits
+            </label>
+          )}
+          <button type="button" className="btn-primary px-2.5 py-1 text-xs" disabled={busy} onClick={() => onSet(plan, addCredits)}>
+            Set plan
+          </button>
+        </>
+      )}
     </div>
   );
 }

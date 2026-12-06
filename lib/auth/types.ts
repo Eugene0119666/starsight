@@ -1,3 +1,4 @@
+import type { PlanId } from "../billing";
 export type UserRole = "planner" | "admin";
 export type UserStatus = "active" | "suspended";
 
@@ -75,6 +76,8 @@ export interface CreditLedgerEntry {
 }
 
 export interface AdminUserSummary extends AuthUser {
+  /** Plan set by an admin; new sign-ups start on free. */
+  plan: PlanId;
   credits: CreditSummary;
   jobCount: number;
   ambiguousJobCount: number;

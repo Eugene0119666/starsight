@@ -1,4 +1,5 @@
 import "server-only";
+import { SIGNUP_CREDITS } from "../billing";
 import { randomBytes } from "node:crypto";
 import { TASK_ID_RE } from "../hi3d/core";
 import { db, hasDb } from "../server/db";
@@ -35,7 +36,8 @@ export class QuotaError extends Error {
       | "over_cap"
       | "insufficient_credits"
       | "quote_used"
-      | "invalid_transition",
+      | "invalid_transition"
+      | "already_applied",
     readonly status: number,
   ) {
     super(message);
@@ -167,9 +169,12 @@ export async function getCreditSummary(userId: string): Promise<CreditSummary> {
  */
 export async function adjustUserAllowance(input: {
   targetUserId: string;
-  actorUserId: string;
+  /** The admin who made the change; null for the app itself (the sign-up grant). */
+  actorUserId: string | null;
   delta: number;
   reason: string;
+  /** Makes a one-time grant safe to retry: a second call with the same key changes nothing. */
+  idempotencyKey?: string;
 }): Promise<{ credits: CreditSummary; ledgerEntry: CreditLedgerEntry }> {
   const delta = input.delta;
   const reason = input.reason.trim().slice(0, 500);
@@ -183,7 +188,7 @@ export async function adjustUserAllowance(input: {
   const now = Date.now();
   const ledgerId = newId("led");
   const eventType: CreditLedgerEventType = delta > 0 ? "grant" : "reduce";
-  const idemKey = `adjust:${ledgerId}`;
+  const idemKey = input.idempotencyKey ?? `adjust:${ledgerId}`;
 
   if (hasDb()) {
     const sql = await db();
@@ -243,6 +248,8 @@ export async function adjustUserAllowance(input: {
 
   return withLocalState((s) => {
     if (!s.users[input.targetUserId]) throw new QuotaError("User not found.", "not_found", 404);
+    const done = input.idempotencyKey ? s.ledger.find((e) => e.idempotencyKey === input.idempotencyKey) : undefined;
+    if (done) throw new QuotaError("This credit grant was already applied.", "already_applied", 409);
     const acct = (s.creditAccounts[input.targetUserId] ??= {
       userId: input.targetUserId,
       allowance: 0,
@@ -1258,4 +1265,23 @@ export async function listAllLedger(limit = 150): Promise<CreditLedgerEntry[]> {
         actorEmail: l.actorUserId ? (s.users[l.actorUserId]?.email ?? null) : null,
       })),
   );
+}
+
+/**
+ * The Free plan's one-time credits for a new planner, recorded in the ledger with no admin as actor. Safe to call twice:
+ * the second call finds the same idempotency key and adds nothing. Never throws, so sign-in cannot fail on it.
+ */
+export async function grantSignupCredits(userId: string): Promise<boolean> {
+  try {
+    await adjustUserAllowance({
+      targetUserId: userId,
+      actorUserId: null,
+      delta: SIGNUP_CREDITS,
+      reason: `Free plan: ${SIGNUP_CREDITS} credits at sign-up`,
+      idempotencyKey: `signup:${userId}`,
+    });
+    return true;
+  } catch {
+    return false;
+  }
 }

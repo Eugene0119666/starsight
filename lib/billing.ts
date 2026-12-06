@@ -11,3 +11,9 @@ export const CREDIT_PACKS = [
 ] as const;
 export const MODEL_CREDITS = 45;
 
+export type PlanId = (typeof PLANS)[number]["id"];
+export const PLAN_IDS: readonly PlanId[] = PLANS.map((p) => p.id);
+export const isPlanId = (v: unknown): v is PlanId => typeof v === "string" && (PLAN_IDS as readonly string[]).includes(v);
+export const planOf = (id: string | null | undefined) => PLANS.find((p) => p.id === id) ?? PLANS[0];
+/** Credits a new planner gets once at sign-up: the Free plan's (Eugene, 6 Dec 2026). */
+export const SIGNUP_CREDITS = PLANS[0].credits;
