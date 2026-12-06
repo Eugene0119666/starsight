@@ -114,6 +114,8 @@ export default function EventWorkspace() {
                 canContinue={ev.step >= 3}
                 items={db.items}
                 placements={ev.placements}
+                guests={ev.guests}
+                layout={ev.layout}
                 onBuilt={(space) => update({ space })}
                 // new décor from the photos: table sets flow around it again instead of keeping spots saved for the last venue
                 onObjects={(r) => update({ placements: [...ev.placements.filter((p) => !p.id.startsWith(PHOTO_PREFIX)), ...r.placements], layout: { ...ev.layout, ...r.layout, tablePlacements: undefined } })}

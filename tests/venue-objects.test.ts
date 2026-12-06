@@ -18,6 +18,13 @@ describe("matchItem", () => {
     expect(matchItem("lounge-seating", items)?.name).toMatch(/rattan|sofa|lounge/i);
   });
 
+  it("prefers the catalogue item whose name matches what was seen", () => {
+    expect(matchItem("arch", items, "Floral arch on stage")?.name).toBe("Floral arch");
+    expect(matchItem("arch", items, "pink balloon arch")?.name).toMatch(/balloon arch/i);
+    const noFloral = items.filter((i) => i.name !== "Floral arch");
+    expect(matchItem("arch", noFloral, "Floral arch on stage")?.category).toBe("Arch");
+  });
+
   it("never stands in tables, unknown things, templates or items still in review", () => {
     expect(matchItem("round-tables", items)).toBeNull();
     expect(matchItem("other", items)).toBeNull();

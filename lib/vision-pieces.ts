@@ -155,7 +155,10 @@ export function piecesSummary(p: VenuePieces): string {
       h.sideDoor && "side door",
       h.heater && "heater",
     ].filter(Boolean);
-    return `a hall with ${["roof trusses", ...on].join(", ")}`;
+    const roof = h.ceiling === "coffered" ? "coffered ceiling" : h.ceiling === "flat" ? "flat ceiling" : "roof trusses";
+    const floor = h.floorFinish === "carpet" ? "carpet" : h.floorFinish === "tiles" ? "tiled floor" : null;
+    const lights = h.chandeliers ? `${h.chandeliers} ${h.chandeliers === 1 ? "chandelier" : "chandeliers"}` : null;
+    return `a hall with ${[roof, floor, lights, ...on].filter(Boolean).join(", ")}`;
   }
   const g = p.garden!.pieces;
   const on = ["flower beds", g.shrubs && "shrubs", g.trees && "trees", g.path && "a stone path"].filter(Boolean);

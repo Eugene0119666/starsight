@@ -7,7 +7,7 @@ import { Hi3dMakeModel, venueSubject } from "@/components/Hi3dMakeModel";
 import { Segmented } from "@/components/Segmented";
 import { SceneFromPhotos, type VisionMode } from "@/components/SceneFromPhotos";
 import Link from "next/link";
-import type { Item, Placement, Space } from "@/lib/types";
+import type { Item, Layout, Placement, Space } from "@/lib/types";
 import { kitOf, piecesSpace } from "@/lib/venue-kit";
 import { objectsToPlacements, PHOTO_PREFIX, type ObjectsResult } from "@/lib/venue-objects";
 import { venueModelOf } from "@/lib/venue-model";
@@ -51,7 +51,7 @@ const MODES: { v: VisionMode; label: string }[] = [
  * photos flat on the walls. "Generate with Hi3D" (from Jinyang's version) makes the venue as one Hi3D model instead;
  * Claude writes the description Hi3D gets, at the measured size.
  */
-export function PhotoVenueStep({ eventId, space, venueName, canContinue, items, placements, onBuilt, onObjects, onContinue }: {
+export function PhotoVenueStep({ eventId, space, venueName, canContinue, items, placements, guests, layout, onBuilt, onObjects, onContinue }: {
   eventId: string;
   space: Space;
   venueName: string;
@@ -60,6 +60,9 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, items, 
   items: Item[];
   /** The event's placements; the ones made from the photos show in the preview. */
   placements: Placement[];
+  /** Guest count and layout, so the preview shows the table sets Layout will place. */
+  guests: number;
+  layout: Layout;
   onBuilt: (space: Space) => void;
   /** Décor seen in the photos, as placements that replace the ones from the last read. */
   onObjects: (r: ObjectsResult) => void;
@@ -138,7 +141,7 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, items, 
       />
       {built && (
         <div className="relative mt-5 h-[420px] overflow-hidden rounded-2xl border border-line" aria-label="3D venue preview" role="region">
-          <Preview space={space} placements={fromPhotos} items={items} />
+          <Preview space={space} placements={fromPhotos} items={items} seating={{ guests, aisle: layout.aisle, tables: layout }} />
         </div>
       )}
       {seenNote && (seenNote.added.length > 0 || seenNote.missing.length > 0 || seenNote.tablesSeen > 0) && (
