@@ -4,13 +4,14 @@ import { Check, CreditCard } from "lucide-react";
 import { requirePageUser } from "@/lib/auth/guards";
 import { getUserPlan } from "@/lib/auth/users";
 import { PLANS, CREDIT_PACKS, MODEL_CREDITS, SIGNUP_CREDITS, planOf, ringgit } from "@/lib/billing";
+import { CheckoutButton } from "@/components/CheckoutButton";
 
 export const metadata: Metadata = { title: "Plans & credits" };
 
 /**
  * Plans and credit packs. New planners start on Free with its one-time credits; an admin changes a planner's plan
- * (Users & credits) and adds the plan's credits. There is no card payment in the app yet, so paid plans and packs
- * say to ask the admin rather than showing a checkout that does nothing.
+ * (Users & credits) and adds the plan's credits. Upgrade and Buy open an order summary (Eugene, 6 Dec 2026); card
+ * payment is not connected yet, so its pay button stays off and says nothing is charged.
  */
 export default async function BillingPage() {
   const { user } = await requirePageUser("/billing");
@@ -42,7 +43,19 @@ export default async function BillingPage() {
                   <Check className="h-4 w-4" /> Current plan
                 </p>
               ) : (
-                <p className="mt-6 rounded-xl border border-line px-4 py-2.5 text-center text-sm text-muted">Ask your StarSight admin to switch</p>
+                <div className="mt-6">
+                  <CheckoutButton
+                    primary={plan.price > current.price}
+                    label={`${plan.price > current.price ? "Upgrade" : "Switch"} to ${plan.name}`}
+                    title={`${plan.price > current.price ? "Upgrade" : "Switch"} to ${plan.name}`}
+                    rows={[
+                      { label: "Plan", value: plan.name },
+                      { label: "Credits", value: `${plan.credits.toLocaleString("en-MY")} ${plan.period === "once" ? "once" : "every month"}` },
+                      { label: "Billing", value: plan.price ? "Monthly, cancel any time" : "No charge" },
+                    ]}
+                    total={plan.price ? `${ringgit(plan.price)}/month` : "RM 0"}
+                  />
+                </div>
               )}
             </section>
           );
@@ -53,17 +66,30 @@ export default async function BillingPage() {
           <CreditCard className="h-5 w-5 text-sage" />
           <div>
             <h2 className="text-xl font-semibold">Extra credits</h2>
-            <p className="mt-1 text-sm text-muted">One-time packs on top of your plan. Your StarSight admin adds them to your account.</p>
+            <p className="mt-1 text-sm text-muted">One-time packs on top of your plan.</p>
           </div>
         </div>
         <div className="mt-5 grid gap-3 md:grid-cols-3">
           {CREDIT_PACKS.map((pack) => (
-            <div key={pack.id} className="flex items-center justify-between rounded-xl border border-line bg-card p-4">
-              <div>
-                <p className="font-semibold">{pack.credits} credits</p>
-                <p className="text-sm text-muted">{Math.floor(pack.credits / MODEL_CREDITS)} {Math.floor(pack.credits / MODEL_CREDITS) === 1 ? "model" : "models"} from photos</p>
+            <div key={pack.id} className="rounded-xl border border-line bg-card p-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="font-semibold">{pack.credits} credits</p>
+                  <p className="text-sm text-muted">{Math.floor(pack.credits / MODEL_CREDITS)} {Math.floor(pack.credits / MODEL_CREDITS) === 1 ? "model" : "models"} from photos</p>
+                </div>
+                <span className="font-semibold">{ringgit(pack.price)}</span>
               </div>
-              <span className="font-semibold">{ringgit(pack.price)}</span>
+              <div className="mt-3">
+                <CheckoutButton
+                  label="Buy"
+                  title={`Buy ${pack.credits} credits`}
+                  rows={[
+                    { label: "Credits", value: `${pack.credits} (one time)` },
+                    { label: "Makes", value: `About ${Math.floor(pack.credits / MODEL_CREDITS)} ${Math.floor(pack.credits / MODEL_CREDITS) === 1 ? "model" : "models"} from photos` },
+                  ]}
+                  total={ringgit(pack.price)}
+                />
+              </div>
             </div>
           ))}
         </div>
