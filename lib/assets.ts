@@ -112,3 +112,17 @@ export function fmtBytes(n: number): string {
   if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
 }
+
+/** Venue copies saved by early test builds, named after the AI provider ("Venue (Claude vision): …", "… (Hi3D)"). */
+const OLD_VENUE_PREFIX = /^Venue \(Claude vision\)(?: v\d+)?: /;
+const OLD_PROVIDER_SUFFIX = / \(Hi3[Dd]\)$/;
+
+/**
+ * Tidy the asset list for planner screens: unused venue copies from early test builds are left out, and the ones an
+ * event or item still uses lose the provider name. Stored rows are not changed.
+ */
+export function tidyAssets(assets: Asset[], usedRefs: Set<string>): Asset[] {
+  return assets
+    .filter((a) => a.kind !== "model" || !OLD_VENUE_PREFIX.test(a.name) || usedRefs.has(modelRefOf(a)))
+    .map((a) => (a.kind === "model" && (OLD_VENUE_PREFIX.test(a.name) || OLD_PROVIDER_SUFFIX.test(a.name)) ? { ...a, name: a.name.replace(OLD_VENUE_PREFIX, "").replace(OLD_PROVIDER_SUFFIX, "") } : a));
+}
