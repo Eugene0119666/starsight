@@ -3,7 +3,7 @@ import Link from "next/link";
 import { Check, CreditCard } from "lucide-react";
 import { requirePageUser } from "@/lib/auth/guards";
 import { getUserPlan } from "@/lib/auth/users";
-import { PLANS, CREDIT_PACKS, MODEL_CREDITS, SIGNUP_CREDITS, planOf } from "@/lib/billing";
+import { PLANS, CREDIT_PACKS, MODEL_CREDITS, SIGNUP_CREDITS, planOf, ringgit } from "@/lib/billing";
 
 export const metadata: Metadata = { title: "Plans & credits" };
 
@@ -32,7 +32,7 @@ export default async function BillingPage() {
             <section key={plan.id} className={`rounded-2xl border bg-panel p-5 ${mine ? "border-forest" : "border-line"}`}>
               <h2 className="text-lg font-semibold">{plan.name}</h2>
               <p className="mt-3 text-3xl font-bold">
-                {plan.price ? `US$${plan.price}` : "Free"}
+                {plan.price ? ringgit(plan.price) : "Free"}
                 <span className="text-sm font-normal text-muted">{plan.price ? "/month" : ""}</span>
               </p>
               <p className="mt-4 text-sm">{plan.credits.toLocaleString("en-MY")} credits {plan.period === "once" ? "when you sign up" : "every month"}</p>
@@ -63,7 +63,7 @@ export default async function BillingPage() {
                 <p className="font-semibold">{pack.credits} credits</p>
                 <p className="text-sm text-muted">{Math.floor(pack.credits / MODEL_CREDITS)} {Math.floor(pack.credits / MODEL_CREDITS) === 1 ? "model" : "models"} from photos</p>
               </div>
-              <span className="font-semibold">US${pack.price.toFixed(2)}</span>
+              <span className="font-semibold">{ringgit(pack.price)}</span>
             </div>
           ))}
         </div>
