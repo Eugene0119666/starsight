@@ -10,7 +10,7 @@ import { checkFit, clampToSpace, footprint } from "@/lib/fit";
 import { asArray, loadModel } from "@/lib/glb";
 import { modelSize, type ModelSize } from "@/lib/model-size";
 import type { Item, Placement, Space } from "@/lib/types";
-import { TABLE_SET_ID, seatsPerSet, tablePlacements, tableSetItem } from "@/lib/table-sets";
+import { TABLE_SET_ID, layoutTableItem, longTableLength, roundTableRadius, seatsPerSet, tablePlacements } from "@/lib/table-sets";
 import { shapesFor } from "@/lib/overlap";
 import type { Layout } from "@/lib/types";
 import { defaultPlatform, planAisle } from "@/lib/platform-seating";
@@ -108,6 +108,15 @@ function makeTintable(mat: THREE.MeshStandardMaterial): TintUniforms {
 
 /* ───────── stand-in shapes for items without a model, sized to the typed box ───────── */
 
+/** One shared material per chair colour (there are only a few chair styles), so table sets never leak materials. */
+const chairMats = new Map<string, THREE.MeshStandardMaterial>();
+function chairMaterial(colour: string) {
+  let m = chairMats.get(colour);
+  if (!m) chairMats.set(colour, (m = new THREE.MeshStandardMaterial({ color: colour, roughness: colour === "#c9a24a" ? 0.35 : 0.7, metalness: colour === "#c9a24a" ? 0.6 : 0 })));
+  return m;
+}
+const isChairMaterial = (m: THREE.Material) => [...chairMats.values()].includes(m as THREE.MeshStandardMaterial);
+
 function standIn(it: Item, mat: THREE.Material): THREE.Group {
   const g = new THREE.Group();
   const W = it.widthCm / 100;
@@ -123,19 +132,24 @@ function standIn(it: Item, mat: THREE.Material): THREE.Group {
   const cat = it.category.toLowerCase();
   if (it.id === TABLE_SET_ID) {
     const shape = cat.startsWith("rectangle") ? "long" : "round";
-    const count = seatsPerSet(shape);
-    if (shape === "round") add(new THREE.CylinderGeometry(0.91, 0.91, 0.075, 32), 0, 0.76, 0);
-    else add(new THREE.BoxGeometry(3.22, 0.075, 0.95), 0, 0.76, 0);
-    for (const x of (shape === "round" ? [-0.45, 0.45] : [-1.32, 1.32])) {
+    const count = seatsPerSet(shape, Number(/\+ (\d+) chairs/.exec(it.name)?.[1]) || undefined);
+    const radius = roundTableRadius(count);
+    const length = longTableLength(count);
+    const perSide = Math.ceil(count / 2);
+    if (shape === "round") add(new THREE.CylinderGeometry(radius, radius, 0.075, 32), 0, 0.76, 0);
+    else add(new THREE.BoxGeometry(length, 0.075, 0.95), 0, 0.76, 0);
+    for (const x of (shape === "round" ? [-radius / 2, radius / 2] : [-(length / 2 - 0.29), length / 2 - 0.29])) {
       for (const z of [-0.32, 0.32]) add(new THREE.BoxGeometry(0.07, 0.74, 0.07), x, 0.37, z);
     }
-    const chairSeat = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.055, 0.43), mat, count);
-    const chairBack = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.47, 0.055), mat, count);
-    const legs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.045, 0.42, 0.045), mat, count * 4);
+    const chairMat = chairMaterial(it.colours[1] ?? it.colours[0] ?? "#e2d4bb");
+    const chairSeat = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.055, 0.43), chairMat, count);
+    const chairBack = new THREE.InstancedMesh(new THREE.BoxGeometry(0.42, 0.47, 0.055), chairMat, count);
+    const legs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.045, 0.42, 0.045), chairMat, count * 4);
     for (let i = 0; i < count; i++) {
-      const angle = shape === "round" ? i * Math.PI * 2 / count : i < 6 ? 0 : Math.PI;
-      const x = shape === "round" ? Math.sin(angle) * 1.17 : (i % 6 - 2.5) * 0.53;
-      const z = shape === "round" ? Math.cos(angle) * 1.17 : i < 6 ? 0.82 : -0.82;
+      const near = i < perSide;
+      const angle = shape === "round" ? i * Math.PI * 2 / count : near ? 0 : Math.PI;
+      const x = shape === "round" ? Math.sin(angle) * (radius + 0.26) : ((near ? i : i - perSide) - (perSide - 1) / 2) * 0.53;
+      const z = shape === "round" ? Math.cos(angle) * (radius + 0.26) : near ? 0.82 : -0.82;
       const transform = new THREE.Matrix4().makeRotationY(angle).setPosition(x, 0, z);
       const part = (dx: number, dy: number, dz: number) => transform.clone().multiply(new THREE.Matrix4().makeTranslation(dx, dy, dz));
       chairSeat.setMatrixAt(i, part(0, 0.44, 0));
@@ -197,7 +211,7 @@ interface Node {
   disposed: boolean;
 }
 
-const itemKey = (it: Item) => [it.id, it.modelUrl, it.widthCm, it.depthCm, it.heightCm, it.category, it.colours.join(",")].join("|");
+const itemKey = (it: Item) => [it.id, it.name, it.modelUrl, it.widthCm, it.depthCm, it.heightCm, it.category, it.colours.join(",")].join("|");
 
 const FLOOR = "#a99d89";
 const GRID = "#958975";
@@ -787,7 +801,7 @@ const ItemScene = forwardRef<ItemSceneHandle, ItemSceneProps>(function ItemScene
         c.seatingRoot.add(runner);
       }
       if (seatLayout.tables) {
-        const item = tableSetItem(seatLayout.tables.tableShape);
+        const item = layoutTableItem(seatLayout.tables);
         // the same flow as the Layout step: sets stand around the décor on this area
         const { placements: placed, items: known } = propsRef.current;
         const byId = new Map(known.map((i) => [i.id, i]));
@@ -947,7 +961,8 @@ function disposeGroup(g: THREE.Object3D) {
   g.traverse((o) => {
     const m = o as THREE.Mesh;
     m.geometry?.dispose?.();
-    for (const mat of m.material ? asArray(m.material) : []) mat.dispose();
+    // shared chair materials stay: other table sets still use them
+    for (const mat of m.material ? asArray(m.material) : []) if (!isChairMaterial(mat)) mat.dispose();
   });
 }
 

@@ -5,12 +5,17 @@ export const VENUES: VenueType[] = ["Ballroom", "Garden", "Dewan", "Beach"];
 export type StyleId = "malay" | "chinese" | "garden" | "minimal" | "boho";
 
 export type TableShape = "round" | "long";
+export type ChairStyle = "banquet" | "chiavari" | "crossback";
 export type Focal = "pelamin" | "arch" | "stage";
 export type Lighting = "warm" | "fairy" | "candle";
 export type Florals = "light" | "lush";
 
 export interface Layout {
   tableShape: TableShape;
+  /** Chairs at each table set; unset means the usual 10 (round) or 12 (rectangle). */
+  seats?: number;
+  /** Chair style for the table sets; unset means banquet chairs with covers. */
+  chairStyle?: ChairStyle;
   focal: Focal;
   aisle: boolean;
   chairs?: boolean;
