@@ -12,7 +12,7 @@ import {
   type Asset,
   type AssetKind,
 } from "./assets";
-import { DB_VERSION, normalizeDB, seedDB, type DB } from "./seed";
+import { DB_VERSION, normalizeDB, seedDB, withoutRetired, type DB } from "./seed";
 import { db, hasDb } from "./server/db";
 import {
   createPrivateSignedReadUrl,
@@ -96,7 +96,7 @@ export async function getWorkspaceForUser(userId: string): Promise<DB> {
     }
 
     const events = await enrichEventsWithShareFeedback(userId, eventRows.map((r) => r.data));
-    return { version: DB_VERSION, events, items: itemRows.map((r) => r.data) };
+    return withoutRetired({ version: DB_VERSION, events, items: itemRows.map((r) => r.data) });
   }
 
   const raw = await withLocalState((s) => {
@@ -115,11 +115,11 @@ export async function getWorkspaceForUser(userId: string): Promise<DB> {
     };
   });
 
-  return {
+  return withoutRetired({
     version: DB_VERSION,
     events: await enrichEventsWithShareFeedback(userId, raw.events),
     items: raw.items,
-  };
+  });
 }
 
 /** Pull latest client responses from owned published proposals so cross-device reloads always show fresh feedback. */

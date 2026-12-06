@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DB_VERSION, GARDEN_EVENT_ID, HALL_EVENT_ID, defaultSpace, normalizeDB, seedDB, seedItems } from "@/lib/seed";
+import { DB_VERSION, GARDEN_EVENT_ID, HALL_EVENT_ID, RETIRED_ITEM_IDS, defaultSpace, normalizeDB, seedDB, seedItems, withoutRetired } from "@/lib/seed";
 import { dashboard } from "@/lib/metrics";
 
 describe("normalizeDB", () => {
@@ -41,7 +41,7 @@ describe("normalizeDB", () => {
     const saved = { ...seedDB(), version: 5, items: [custom] };
     const upgraded = normalizeDB(saved);
     expect(upgraded.items[0]).toEqual(custom);
-    expect(upgraded.items.filter((item) => item.category === "Template")).toHaveLength(3);
+    expect(upgraded.items.filter((item) => item.category === "Template")).toHaveLength(0);
     expect(upgraded.items.filter((item) => item.modelUrl?.startsWith("/models/hi3d-"))).toHaveLength(19);
     expect(upgraded.items.every((item) => item.priceSen > 0)).toBe(true);
     expect(normalizeDB(upgraded).items).toEqual(upgraded.items);
@@ -163,5 +163,20 @@ describe("demo data", () => {
     expect(d.linksSent).toBe(1);
     expect(d.itemsInReview).toBe(1);
     expect(d.medianMinutesToLink).toBe(78);
+  });
+});
+
+describe("retired template items", () => {
+  const retired = { ...seedItems()[0], id: "it-wedding-template-cake", name: "Template · Peach & Gold Cake Display", category: "Template" };
+
+  it("are not in a new catalogue", () => {
+    expect(seedItems().some((i) => RETIRED_ITEM_IDS.has(i.id))).toBe(false);
+  });
+
+  it("are hidden from saved data unless an event places them", () => {
+    const db = { ...seedDB(), items: [...seedItems(), retired] };
+    expect(withoutRetired(db).items.some((i) => i.id === retired.id)).toBe(false);
+    const placed = { ...db, events: db.events.map((e, i) => (i === 0 ? { ...e, placements: [...e.placements, { id: "pl-x", itemId: retired.id, qty: 1, xCm: 0, zCm: 0, rotationDeg: 0 as const, tint: null }] } : e)) };
+    expect(withoutRetired(placed).items.some((i) => i.id === retired.id)).toBe(true);
   });
 });

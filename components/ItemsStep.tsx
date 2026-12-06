@@ -56,7 +56,6 @@ export function ItemsStep({
   const [creating, setCreating] = useState(false);
   const [catalogueExpanded, setCatalogueExpanded] = useState(false);
   const [catalogueQuery, setCatalogueQuery] = useState("");
-  const [templatesOnly, setTemplatesOnly] = useState(false);
   const [captureNote, setCaptureNote] = useState("");
   const [openShot, setOpenShot] = useState<number | null>(null);
   const [undoPlacements, setUndoPlacements] = useState<Placement[] | null>(null);
@@ -100,7 +99,6 @@ export function ItemsStep({
   const query = catalogueQuery.trim().toLowerCase();
   const catalogue = items.filter((item) =>
     (item.modelUrl || item.status === "approved") &&
-    (!templatesOnly || item.category === "Template") &&
     (!query || `${item.name} ${item.category}`.toLowerCase().includes(query)),
   );
   const visibleCatalogue = catalogueExpanded ? catalogue : catalogue.slice(0, CATALOGUE_PREVIEW_COUNT);
@@ -456,15 +454,11 @@ export function ItemsStep({
           </div>}
           <label className="relative block">
             <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted" />
-            <input type="search" aria-label="Search catalogue" className="field pl-9!" placeholder="Search decor or templates" value={catalogueQuery} onChange={(event) => {
+            <input type="search" aria-label="Search catalogue" className="field pl-9!" placeholder="Search decor" value={catalogueQuery} onChange={(event) => {
               setCatalogueQuery(event.target.value);
               setCatalogueExpanded(false);
             }} />
           </label>
-          <Segmented value={templatesOnly ? "templates" : "all"} options={[{ v: "all", label: "All items" }, { v: "templates", label: "Templates" }]} onChange={(value) => {
-            setTemplatesOnly(value === "templates");
-            setCatalogueExpanded(false);
-          }} />
           <div id="catalogue-items" className="divide-y divide-line rounded-2xl border border-line">
             {visibleCatalogue.map((it) => {
               const fitRes = checkFit(it, ev.space);
@@ -484,7 +478,7 @@ export function ItemsStep({
                 </div>
               );
             })}
-            {catalogue.length === 0 && <div className="px-3 py-4 text-sm text-muted">{query ? "No items match your search." : templatesOnly ? "No templates yet." : "No items to place yet."}</div>}
+            {catalogue.length === 0 && <div className="px-3 py-4 text-sm text-muted">{query ? "No items match your search." : "No items to place yet."}</div>}
           </div>
           {moreItems > 0 && (
             <button type="button" aria-expanded={catalogueExpanded} aria-controls="catalogue-items" className="btn-ghost w-full justify-center" onClick={() => setCatalogueExpanded((expanded) => !expanded)}>
