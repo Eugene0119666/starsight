@@ -11,10 +11,14 @@ import type { Item } from "@/lib/types";
  * Code has already checked every piece on the server; nothing reaches the 3D view until the planner taps Apply.
  */
 export function SuggestLayouts({
-  couple, style, palette, guests, budgetRm, area, heightCm, blocked, catalogue, canUndo, onApply, onUndo,
+  couple, eventType, style, want, palette, guests, budgetRm, area, heightCm, blocked, catalogue, canUndo, onApply, onUndo,
 }: {
   couple: string;
+  /** "Wedding", "Birthday"…, from step 1. */
+  eventType: string;
   style: string;
+  /** What the customer wants, from step 1. */
+  want: string;
   palette: string[];
   guests: number;
   /** Budget left in RM, used as the starting décor budget (empty when nothing is left or no budget is set). */
@@ -49,7 +53,7 @@ export function SuggestLayouts({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          brief: { couple, style, palette, guests, budgetSen, types: ticked, note },
+          brief: { couple, eventType, style, want, palette, guests, budgetSen, types: ticked, note },
           area: { ...area, heightCm },
           blocked,
           catalogue: entries,
