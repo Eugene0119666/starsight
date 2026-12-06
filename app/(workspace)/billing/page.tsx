@@ -69,7 +69,7 @@ export default async function BillingPage() {
             <p className="mt-1 text-sm text-muted">One-time packs on top of your plan.</p>
           </div>
         </div>
-        <div className="mt-5 grid gap-3 md:grid-cols-3">
+        <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {CREDIT_PACKS.map((pack) => (
             <div key={pack.id} className="rounded-xl border border-line bg-card p-4">
               <div className="flex items-center justify-between">
