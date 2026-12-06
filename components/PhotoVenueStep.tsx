@@ -18,6 +18,22 @@ const dimensions = [
   { key: "heightCm", label: "Height (m)", min: 1.5 },
 ] as const;
 type Sizes = Record<(typeof dimensions)[number]["key"], string>;
+const MAX_M = 100;
+
+/** What is wrong with the typed sizes, in words, or null when all three are usable. */
+export function sizeProblem(s: Sizes): string | null {
+  if (dimensions.every(({ key }) => !s[key].trim())) return "Enter the length, width and height first.";
+  for (const { key, label, min } of dimensions) {
+    const name = label.replace(" (m)", "");
+    const raw = s[key].trim();
+    const n = Number(raw);
+    if (!raw) return `Enter the ${name.toLowerCase()} too.`;
+    if (!Number.isFinite(n)) return `${name} must be a number of metres.`;
+    if (n < min) return `${name} must be at least ${min} m.`;
+    if (n > MAX_M) return `${name} must be ${MAX_M} m or less (you typed ${raw} m).`;
+  }
+  return null;
+}
 
 const MODES: { v: VisionMode; label: string }[] = [
   { v: "pieces", label: "Detailed pieces" },
@@ -50,7 +66,7 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, onBuilt
     widthCm: built || canContinue ? String(space.widthCm / 100) : "",
     heightCm: built || canContinue ? String(space.heightCm / 100) : "",
   }));
-  const valid = (s: Sizes) => dimensions.every(({ key, min }) => Number(s[key]) >= min && Number(s[key]) <= 100);
+  const valid = (s: Sizes) => sizeProblem(s) === null;
   const cm = (s: Sizes) => ({ widthCm: Math.round(Number(s.widthCm) * 100), depthCm: Math.round(Number(s.depthCm) * 100), heightCm: Math.round(Number(s.heightCm) * 100) });
   const complete = valid(sizes);
   const typed: Space = complete ? { ...space, kind: "room", ...cm(sizes) } : space;
@@ -77,7 +93,7 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, onBuilt
         {dimensions.map(({ key, label, min }) => (
           <label className="block min-w-0" key={key}>
             <span className="label">{label}</span>
-            <input className="field" type="number" min={min} max={100} step="0.01" value={sizes[key]} onChange={(event) => setSize(key, event.target.value)} required />
+            <input className="field" type="number" min={min} max={MAX_M} step="0.01" value={sizes[key]} onChange={(event) => setSize(key, event.target.value)} required />
           </label>
         ))}
       </div>
@@ -91,7 +107,7 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, onBuilt
         sp={typed}
         name={venueName}
         mode={mode}
-        disabledReason={complete ? null : "Enter the length, width and height first."}
+        disabledReason={sizeProblem(sizes)}
         onPieces={(p) => {
           onBuilt(piecesSpace(p));
           setSizes({ depthCm: String(p.depthCm / 100), widthCm: String(p.widthCm / 100), heightCm: String(p.heightCm / 100) });
@@ -115,7 +131,7 @@ export function PhotoVenueStep({ eventId, space, venueName, canContinue, onBuilt
               onModel={(ref) => onBuilt({ kind: "room", ...cm(sizes), kit: null, pieces: null, venueModel: ref })}
             />
           ) : (
-            <p className="text-sm text-muted">Enter the length, width and height first.</p>
+            <p className="text-sm text-muted">{sizeProblem(sizes)}</p>
           )}
         </div>
       </details>

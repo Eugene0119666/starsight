@@ -9,13 +9,14 @@ import { ItemThumb, sizeText } from "@/components/ItemThumb";
 import { Segmented } from "@/components/Segmented";
 import type { CameraView, ItemSceneHandle } from "@/components/ItemScene";
 import { checkFit, clampToSpace, footprint } from "@/lib/fit";
+import { findOverlaps, freeSpot, overlapIds, shapesFor, worstFor } from "@/lib/overlap";
 import { fmtSen, itemQuote } from "@/lib/quote";
 import { newId } from "@/lib/seed";
 import type { Item, Placement, Rotation, WeddingEvent } from "@/lib/types";
 import { defaultPlatform } from "@/lib/platform-seating";
 import { GLBItemForm } from "@/components/GLBItemForm";
 import { createItem } from "@/lib/store";
-import { tablePlacements, tableSetItem } from "@/lib/table-sets";
+import { tablePlacements, tableRoom, tableSetItem } from "@/lib/table-sets";
 import { kitOf } from "@/lib/venue-kit";
 import { areaCentre, areaFor, clampToArea, venueModelOf, type Area, type VenueFit } from "@/lib/venue-model";
 
@@ -51,6 +52,7 @@ export function ItemsStep({
   const [catalogueQuery, setCatalogueQuery] = useState("");
   const [templatesOnly, setTemplatesOnly] = useState(false);
   const [captureNote, setCaptureNote] = useState("");
+  const [overlapNote, setOverlapNote] = useState<{ id: string; text: string } | null>(null);
   const [areaKey, setAreaKey] = useState<string | null>(null);
   const venue = useVenueFit(venueUrl, ev.space.widthCm);
   const fit = venue?.fit ?? null;
@@ -59,7 +61,12 @@ export function ItemsStep({
   const scene = useRef<ItemSceneHandle>(null);
   const platform = area ?? defaultPlatform(ev.space, kitOf(ev.space)?.type === "garden");
   const tableItem = tableSetItem(ev.layout.tableShape);
-  const tables = tablePlacements(ev.layout, ev.guests, platform, tableItem);
+  /* table sets fill the floor around the décor already placed there, and the floor has room for so many */
+  const areaKeyOf = (p: Placement) => (fit ? areaFor(fit.areas, p.area)?.key : null) ?? p.area ?? platform.key;
+  const decor = shapesFor(ev.placements.map((p) => ({ ...p, area: areaKeyOf(p) })), new Map(items.map((i) => [i.id, i])))
+    .filter((d) => d.area === platform.key);
+  const tables = tablePlacements(ev.layout, ev.guests, platform, tableItem, decor);
+  const room = tableRoom(ev.layout, platform, tableItem, decor);
   const selectedTable = tables.find((entry) => entry.id === selected);
   const capture = () => {
     try {
@@ -115,6 +122,36 @@ export function ItemsStep({
   };
   const areaOf = (p: Placement) => (fit ? areaFor(fit.areas, p.area) : null);
 
+  /* overlap check: items and table sets on the same area must not stand in each other (code only, live while dragging) */
+  const withTables = new Map([...byId, [tableItem.id, tableItem]]);
+  const shapes = shapesFor([...ev.placements, ...tables].map((p) => ({ ...p, area: areaKeyOf(p) })), withTables);
+  const overlaps = findOverlaps(shapes);
+  const overlapping = overlapIds(overlaps);
+  const nameOf = (id: string) => {
+    const t = tables.findIndex((entry) => entry.id === id);
+    if (t >= 0) return `Table set ${t + 1}`;
+    const p = ev.placements.find((x) => x.id === id);
+    return (p && byId.get(p.itemId)?.name) ?? "another item";
+  };
+  const overlapText = (id: string) => {
+    const w = worstFor(id, overlaps);
+    return w ? `Overlaps ${nameOf(w.other)} by ${w.byCm} cm` : null;
+  };
+  /** Nudge an item or table set to the nearest spot where it overlaps nothing. */
+  const moveToFreeSpot = (id: string) => {
+    setOverlapNote(null);
+    const shape = shapes.find((x) => x.id === id);
+    if (!shape) return;
+    const table = tables.find((entry) => entry.id === id);
+    const p = table ?? ev.placements.find((x) => x.id === id);
+    const it = table ? tableItem : p && byId.get(p.itemId);
+    if (!p || !it) return;
+    const on = table ? platform : areaOf(p);
+    const spot = freeSpot(shape, shapes, (xCm, zCm) => placeOn(it, on, { xCm, zCm, rotationDeg: p.rotationDeg }));
+    if (spot) movePlacement(id, spot.xCm, spot.zCm);
+    else setOverlapNote({ id, text: `No free spot found for ${nameOf(id)}. Move or remove something nearby.` });
+  };
+
   const add = (it: Item) => {
     const start = area ? areaCentre(area) : { xCm: 0, zCm: 0 };
     const p: Placement = { id: newId("pl"), itemId: it.id, qty: 1, ...placeOn(it, area, { ...start, rotationDeg: 0 }), rotationDeg: 0, tint: null, ...(area ? { area: area.key } : {}) };
@@ -169,6 +206,7 @@ export function ItemsStep({
         <div className="flex flex-wrap gap-2">
           <span className="pill">{ev.placements.length} placed</span>
           {notFitting > 0 && <span className="pill border-red-400/40 text-red-300">{notFitting} do not fit</span>}
+          {overlapping.size > 0 && <span className="pill border-red-400/40 text-red-300">{overlapping.size} overlap</span>}
           <span className="pill">{fmtSen(q.itemsSen)} items</span>
         </div>
       </div>
@@ -194,6 +232,11 @@ export function ItemsStep({
           </div>
           <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-xl border border-line bg-canvas px-3 py-2 text-sm">
             <span>{tables.length} table {tables.length === 1 ? "set" : "sets"} · {tableItem.name}</span>
+            {room < tables.length && !ev.layout.tablePlacements?.length && (
+              <span className="text-red-300">
+                This {platform.label.toLowerCase()} fits {room} {room === 1 ? "set" : "sets"} around the décor; {tables.length - room} more need room (fewer guests, no aisle, or a bigger area).
+              </span>
+            )}
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={ev.layout.aisle} onChange={(e) => update({ layout: { ...ev.layout, aisle: e.target.checked } })} /> Aisle</label>
 
           </div>
@@ -227,8 +270,18 @@ export function ItemsStep({
               onRotate={rotatePlacement}
               onDuplicate={selectedTable ? undefined : byPlacement(duplicate)}
               onRemove={selectedTable ? undefined : remove}
+              flagged={overlapping}
             />
             <SelectedTag ev={ev} byId={byId} selected={selected} areaLabel={fit ? (p: Placement) => areaFor(fit.areas, p.area)?.label ?? null : null} />
+          </div>
+          <div role="status" aria-live="polite">
+            {selected && overlapText(selected) && (
+              <p className="mt-2 flex flex-wrap items-center gap-2 text-sm text-red-300">
+                {nameOf(selected)}: {overlapText(selected)}.
+                <button type="button" className="btn-ghost px-3 py-1 text-xs" onClick={() => moveToFreeSpot(selected)}>Move to free spot</button>
+              </p>
+            )}
+            {overlapNote && overlapNote.id === selected && <p className="mt-2 text-sm text-muted">{overlapNote.text}</p>}
           </div>
           {captureNote && <p className="mt-2 text-sm text-muted" role="status">{captureNote}</p>}
           {ev.shots.length > 0 && (
@@ -276,6 +329,9 @@ export function ItemsStep({
                         </div>
                         <div className="mt-1.5 flex flex-wrap items-center gap-2">
                           <FitBadge result={fitRes} />
+                          {overlapText(p.id) && (
+                            <span className="pill border-red-400/40 text-[11px] text-red-300">{overlapText(p.id)}</span>
+                          )}
                           {fit && <span className="text-[11px] text-muted">on the {areaFor(fit.areas, p.area)?.label.toLowerCase() ?? "floor"}</span>}
                         </div>
                       </div>
@@ -376,7 +432,13 @@ export function ItemsStep({
       </div>
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted">{notFitting > 0 ? "Some items do not fit. Move, rotate or remove them before sending." : "Every placed item fits."}</p>
+        <p className="text-sm text-muted">
+          {notFitting > 0
+            ? "Some items do not fit. Move, rotate or remove them before sending."
+            : overlapping.size > 0
+              ? `${overlapping.size} items or table sets overlap. Use Move to free spot, or move them apart before sending.`
+              : "Every placed item fits, with nothing overlapping."}
+        </p>
         <button type="button" className="btn-primary" onClick={next}>Continue to quote <ArrowRight className="h-4 w-4" /></button>
       </div>
     </section>
