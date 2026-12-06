@@ -14,7 +14,11 @@ import { fmtSen, itemQuote } from "@/lib/quote";
 import { newId } from "@/lib/seed";
 import { copyImage, downloadUrl, viewFileName } from "@/lib/view-files";
 import type { Item, Placement, Rotation, WeddingEvent } from "@/lib/types";
-import { defaultPlatform } from "@/lib/platform-seating";
+import { defaultPlatform, planAisle } from "@/lib/platform-seating";
+import { SuggestLayouts } from "@/components/SuggestLayouts";
+import type { Blocked, SuggestedItem } from "@/lib/layout-suggest";
+import { totals } from "@/lib/budget";
+import { styleOf } from "@/lib/styles";
 import { GLBItemForm } from "@/components/GLBItemForm";
 import { createItem } from "@/lib/store";
 import { tablePlacements, tableRoom, tableSetItem } from "@/lib/table-sets";
@@ -54,6 +58,7 @@ export function ItemsStep({
   const [templatesOnly, setTemplatesOnly] = useState(false);
   const [captureNote, setCaptureNote] = useState("");
   const [openShot, setOpenShot] = useState<number | null>(null);
+  const [undoPlacements, setUndoPlacements] = useState<Placement[] | null>(null);
   const [overlapNote, setOverlapNote] = useState<{ id: string; text: string } | null>(null);
   const [areaKey, setAreaKey] = useState<string | null>(null);
   const venue = useVenueFit(venueUrl, ev.space.widthCm);
@@ -146,6 +151,27 @@ export function ItemsStep({
     const w = worstFor(id, overlaps);
     return w ? `Overlaps ${nameOf(w.other)} by ${w.byCm} cm` : null;
   };
+  /* Suggest layouts: the area in placement cm, what already stands there (table sets, décor, the aisle), the catalogue */
+  const suggestArea = { key: platform.key, label: platform.label, xFrom: Math.round(platform.minX * 100), xTo: Math.round(platform.maxX * 100), zFront: Math.round(-platform.maxZ * 100), zBack: Math.round(-platform.minZ * 100) };
+  const aisle = ev.layout.aisle ? planAisle(platform) : null;
+  const blocked: Blocked[] = [
+    ...shapes.filter((x) => x.area === platform.key).map((x) => ({ name: nameOf(x.id), kind: x.kind, xCm: x.x, zCm: x.z, w: x.w, d: x.d })),
+    ...(aisle && aisle.width > 0 && aisle.length > 0
+      ? [{ name: "Aisle (keep clear)", kind: "rect" as const, xCm: Math.round(aisle.center * 100), zCm: Math.round((-(platform.minZ + platform.maxZ) / 2) * 100), w: Math.round(aisle.width * 100), d: Math.round(aisle.length * 100) }]
+      : []),
+  ];
+  const suggestCatalogue = items.filter((i) => i.status === "approved" && i.category !== "Template" && !i.category.endsWith("table set"));
+  const applySuggestion = (picked: SuggestedItem[]) => {
+    setUndoPlacements(ev.placements);
+    const added: Placement[] = picked.map((s) => ({ id: newId("pl"), itemId: s.itemId, qty: s.qty, xCm: s.xCm, zCm: s.zCm, rotationDeg: s.rotationDeg, tint: s.tint, ...(area ? { area: area.key } : {}) }));
+    setPlacements([...ev.placements, ...added]);
+    setSelected(added[0]?.id ?? null);
+  };
+  const undoSuggestion = () => {
+    if (undoPlacements) setPlacements(undoPlacements);
+    setUndoPlacements(null);
+  };
+
   /** Nudge an item or table set to the nearest spot where it overlaps nothing. */
   const moveToFreeSpot = (id: string) => {
     setOverlapNote(null);
@@ -222,6 +248,20 @@ export function ItemsStep({
 
       <div className="mt-5 grid gap-5 lg:grid-cols-[1fr_300px]">
         <div className="min-w-0">
+          <SuggestLayouts
+            couple={ev.couple}
+            style={styleOf(ev.style).label}
+            palette={[...ev.palette]}
+            guests={ev.guests}
+            budgetRm={totals(ev, items).remaining}
+            area={suggestArea}
+            heightCm={ev.space.heightCm}
+            blocked={blocked}
+            catalogue={suggestCatalogue}
+            canUndo={undoPlacements !== null}
+            onApply={applySuggestion}
+            onUndo={undoSuggestion}
+          />
           <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
             <Segmented<CameraView> value={view} onChange={(choice) => {
               setView(choice);
