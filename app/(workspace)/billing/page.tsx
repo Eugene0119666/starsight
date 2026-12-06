@@ -1,10 +1,76 @@
-import { CreditCard, Sparkles } from "lucide-react";
-import { PLANS, CREDIT_PACKS, MODEL_CREDITS } from "@/lib/billing";
+import type { Metadata } from "next";
+import Link from "next/link";
+import { Check, CreditCard } from "lucide-react";
+import { requirePageUser } from "@/lib/auth/guards";
+import { getUserPlan } from "@/lib/auth/users";
+import { PLANS, CREDIT_PACKS, MODEL_CREDITS, SIGNUP_CREDITS, planOf } from "@/lib/billing";
 
-export default function BillingPage() {
-  return <main className="mx-auto max-w-6xl px-6 py-10">
-    <div className="mb-8"><p className="text-sm font-semibold uppercase tracking-widest text-sage">Plans & credits</p><h1 className="mt-2 text-3xl font-bold">Choose your plan</h1><p className="mt-2 text-muted">Each 3D model made from photos uses {MODEL_CREDITS} credits.</p></div>
-    <div className="grid gap-4 md:grid-cols-4">{PLANS.map(plan=><section key={plan.id} className="rounded-2xl border border-line bg-panel p-5"><h2 className="text-lg font-semibold">{plan.name}</h2><p className="mt-3 text-3xl font-bold">{plan.price ? `US$${plan.price}` : "Free"}<span className="text-sm font-normal text-muted">{plan.price ? "/month" : ""}</span></p><p className="mt-4 text-sm">{plan.credits.toLocaleString()} credits {plan.period === "once" ? "one time" : "every month"}</p><p className="mt-1 text-sm text-muted">About {Math.floor(plan.credits / MODEL_CREDITS)} generations</p><button disabled className="mt-6 w-full rounded-xl bg-sage px-4 py-2.5 font-semibold text-canvas disabled:cursor-not-allowed disabled:opacity-60">{plan.id === "free" ? "Current plan" : "Checkout setup required"}</button></section>)}</div>
-    <section className="mt-10 rounded-2xl border border-line bg-panel p-6"><div className="flex items-center gap-3"><CreditCard className="h-5 w-5 text-sage"/><div><h2 className="text-xl font-semibold">Buy credits</h2><p className="mt-1 text-sm text-muted">One time purchase, added to your balance after payment.</p></div></div><div className="mt-5 grid gap-3 md:grid-cols-3">{CREDIT_PACKS.map(pack=><div key={pack.id} className="flex items-center justify-between rounded-xl border border-line bg-card p-4"><div><p className="font-semibold">{pack.credits} credits</p><p className="text-sm text-muted">{Math.floor(pack.credits/MODEL_CREDITS)} generations</p></div><span className="font-semibold">US${pack.price.toFixed(2)}</span></div>)}</div><p className="mt-4 flex items-center gap-2 text-xs text-muted"><Sparkles className="h-4 w-4"/>Connect Stripe keys and webhook to enable checkout.</p></section>
-  </main>;
+export const metadata: Metadata = { title: "Plans & credits" };
+
+/**
+ * Plans and credit packs. New planners start on Free with its one-time credits; an admin changes a planner's plan
+ * (Users & credits) and adds the plan's credits. There is no card payment in the app yet, so paid plans and packs
+ * say to ask the admin rather than showing a checkout that does nothing.
+ */
+export default async function BillingPage() {
+  const { user } = await requirePageUser("/billing");
+  const current = planOf(await getUserPlan(user.id));
+  return (
+    <main className="mx-auto max-w-6xl px-6 py-10">
+      <div className="mb-8">
+        <p className="text-sm font-semibold uppercase tracking-widest text-sage">Plans & credits</p>
+        <h1 className="mt-2 text-3xl font-bold">Your plan: {current.name}</h1>
+        <p className="mt-2 text-muted">
+          Planning events, layouts, quotes and client links is free on every plan. Credits are only for 3D models made from photos: each uses {MODEL_CREDITS} credits.
+          New accounts start on Free with {SIGNUP_CREDITS} credits.
+        </p>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {PLANS.map((plan) => {
+          const mine = plan.id === current.id;
+          return (
+            <section key={plan.id} className={`rounded-2xl border bg-panel p-5 ${mine ? "border-forest" : "border-line"}`}>
+              <h2 className="text-lg font-semibold">{plan.name}</h2>
+              <p className="mt-3 text-3xl font-bold">
+                {plan.price ? `US$${plan.price}` : "Free"}
+                <span className="text-sm font-normal text-muted">{plan.price ? "/month" : ""}</span>
+              </p>
+              <p className="mt-4 text-sm">{plan.credits.toLocaleString("en-MY")} credits {plan.period === "once" ? "when you sign up" : "every month"}</p>
+              <p className="mt-1 text-sm text-muted">About {Math.floor(plan.credits / MODEL_CREDITS)} models from photos</p>
+              {mine ? (
+                <p className="mt-6 flex items-center justify-center gap-1.5 rounded-xl bg-sage-tint px-4 py-2.5 text-sm font-semibold text-forest">
+                  <Check className="h-4 w-4" /> Current plan
+                </p>
+              ) : (
+                <p className="mt-6 rounded-xl border border-line px-4 py-2.5 text-center text-sm text-muted">Ask your StarSight admin to switch</p>
+              )}
+            </section>
+          );
+        })}
+      </div>
+      <section className="mt-10 rounded-2xl border border-line bg-panel p-6">
+        <div className="flex items-center gap-3">
+          <CreditCard className="h-5 w-5 text-sage" />
+          <div>
+            <h2 className="text-xl font-semibold">Extra credits</h2>
+            <p className="mt-1 text-sm text-muted">One-time packs on top of your plan. Your StarSight admin adds them to your account.</p>
+          </div>
+        </div>
+        <div className="mt-5 grid gap-3 md:grid-cols-3">
+          {CREDIT_PACKS.map((pack) => (
+            <div key={pack.id} className="flex items-center justify-between rounded-xl border border-line bg-card p-4">
+              <div>
+                <p className="font-semibold">{pack.credits} credits</p>
+                <p className="text-sm text-muted">{Math.floor(pack.credits / MODEL_CREDITS)} {Math.floor(pack.credits / MODEL_CREDITS) === 1 ? "model" : "models"} from photos</p>
+              </div>
+              <span className="font-semibold">US${pack.price.toFixed(2)}</span>
+            </div>
+          ))}
+        </div>
+        <p className="mt-4 text-xs text-muted">
+          See what you have used on <Link href="/credits" className="font-semibold text-forest underline">Credits</Link>.
+        </p>
+      </section>
+    </main>
+  );
 }

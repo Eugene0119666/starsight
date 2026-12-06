@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { CreditLedgerEntry, Hi3dJobRecord, UserRole, UserStatus } from "../auth/types";
 import type { Asset } from "../assets";
+import type { PlanId } from "../billing";
 import type { Item, WeddingEvent } from "../types";
 import { DATA_DIR } from "./kv";
 
@@ -24,6 +25,8 @@ export interface StoredUser {
   workspaceSeeded: boolean;
   /** Planner's business name, asked once after first sign-in (null until set). */
   studioName?: string | null;
+  /** Plan set by an admin (missing = free). */
+  plan?: PlanId;
   createdAt: number;
   updatedAt: number;
   lastLoginAt: number;

@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+import { SIGNUP_CREDITS } from "@/lib/billing";
 import { useCallback, useEffect, useState } from "react";
 import { Coins, RefreshCw, ShieldCheck, TriangleAlert } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
@@ -88,7 +90,7 @@ export function CreditsClient() {
         <div className="mt-5 flex items-start gap-2.5 rounded-2xl border border-line bg-card px-4 py-3.5 text-xs leading-relaxed text-muted">
           <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-forest" />
           <span>
-            <strong>Internal demo quota:</strong> New planner accounts start at 0 credits until an admin grants a demo budget. Credits are reserved against the live price before submitting, settled once on accepted jobs, and released on uncharged failures. No payments, credit sales, or rollover apply in this demo.
+            <strong>How credits work:</strong> New planners start on the Free plan with {SIGNUP_CREDITS} credits. Your StarSight admin can change your plan or add credits (see <Link href="/billing" className="font-semibold text-forest underline">Plans & credits</Link>). Credits are held against the live price before a model is made, charged once it is accepted, and returned if it fails without a charge.
           </span>
         </div>
 
